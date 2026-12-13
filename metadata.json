@@ -1,0 +1,8 @@
+{
+  "name": "Wayline",
+  "description": "Neutral multi-industry group HQ, subsidiary, and division operations OS with human and AI management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

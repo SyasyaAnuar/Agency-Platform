@@ -1,0 +1,13 @@
+"SISTEM 3-DALAM-1 — satu web app Google (halaman awam + halaman pemilik), semua rekod dalam Google Sheet ini"
+BUKU WANG SAKU: Rekod → Buku Minggu → Mingguan → Tahunan → Pengiraan · Akaun (semak baki bank/TNG/tunai)
+PERIBADI & KEWANGAN: Bajet · Tabung (waterfall) · Hutang · Tugasan (Sumber = Sendiri) · Kemas Rumah
+"KORPORAT = tugasan kerja yang orang lain bagi (Tugasan, Skop = Korporat). Pelan perniagaan TIDAK dimasukkan di sini — rujuk sahaja."
+TUGASAN & REKOD KERJA: Tugasan (orang lain + sendiri) · Pencapaian
+
+"Halaman AWAM (orang hantar tugasan): pautan web app (/exec). Halaman PEMILIK: pautan yang sama + ?p=pemilik, masuk dengan PIN di tab Tetapan (baris PIN)."
+"Di telefon: buka halaman pemilik → menu Chrome → Add to Home screen. Tambah tugasan, perbelanjaan, tick Kemas Rumah terus dari situ."
+"Jenis rekod: Pendapatan (A) · Perbelanjaan (B, tanda Keperluan/Kehendak) · Simpanan · Pelaburan · Tabung (kolam waterfall RM600; tukar di Tetapan baris 8) · Pindah (antara akaun, cth keluar ATM)."
+"Akaun: bank, TNG, tunai, ASB, TH, SSPN (saya & anak) — tab Akaun. Simpan ke ASB/TH/SSPN: isi ""Ke akaun"" supaya bakinya naik; ia muncul dalam web app selepas muat semula."
+Tugasan siap: tekan Siap dalam web app atau tukar Status di tab Tugasan (emel pemberi tugasan dihantar & Google Tasks ditanda siap).
+"Deadline tugasan masuk Google Calendar (peringatan 60 & 10 minit) dan Google Tasks. Jadual harian: kalendar ""Jadual Harian"" (daripada Keep Life Schedule)."
+"Tetapan: gaji, potongan, kolam simpanan, PIN — semak anggaran potongan dengan slip gaji."

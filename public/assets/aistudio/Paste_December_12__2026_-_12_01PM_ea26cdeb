@@ -1,0 +1,1139 @@
+/**
+ * ============================================================
+ *  SISTEM 3-DALAM-1 v3  (satu fail; web app Google, tanpa pelayan sendiri)
+ *   - Google Sheets  : semua rekod (Buku Wang Saku, bajet, tabung, tugasan, kemas rumah)
+ *   - Web app (Apps Script, dihoskan Google):
+ *       halaman AWAM   -> orang lain hantar tugasan (tanpa log masuk)
+ *       halaman PEMILIK (?p=pemilik, ber-PIN) -> awak tambah tugasan, perbelanjaan, tick kemas rumah
+ *   - Google Calendar + Google Tasks : deadline & peringatan (nampak di Samsung kerana emel sama)
+ *
+ *  SETUP (sekali, guna akaun Google yang sama dengan Samsung):
+ *  1. Google Sheet kosong baru -> Extensions -> Apps Script
+ *  2. Padam kod lama, tampal SEMUA kod ini, Save
+ *  3. (Untuk Google Tasks) Project Settings -> tick "Show appsscript.json" -> tukar kepada:
+ *     {"timeZone":"Asia/Kuala_Lumpur","exceptionLogging":"STACKDRIVER","runtimeVersion":"V8",
+ *      "dependencies":{"enabledAdvancedServices":[{"userSymbol":"Tasks","serviceId":"tasks","version":"v1"}]},
+ *      "webapp":{"access":"ANYONE_ANONYMOUS","executeAs":"USER_DEPLOYING"}}
+ *  4. Run  setup  (beri kebenaran) -> kemudian Run  pasangSemua
+ *  5. Deploy -> New deployment -> Web app -> Execute as: Me, Who has access: Anyone
+ *  6. Menu Sheet "Sistem Saya" -> Tunjuk pautan web app. PIN pemilik: tab Tetapan (baris PIN).
+ *  Lepas ubah kod: Deploy -> Manage deployments -> Edit -> New version (pautan kekal).
+ * ============================================================
+ */
+
+const TZ = 'Asia/Kuala_Lumpur';
+const SLOT_MIN = 30;
+const CAL_NAME = 'Jadual Harian';
+const NS = {
+  TUGAS: 'Tugasan', WINS: 'Pencapaian', TETAP: 'Tetapan', BAJET: 'Bajet', TABUNG: 'Tabung',
+  HUTANG: 'Hutang', MULA: 'Mula', KEMAS: 'Kemas Rumah', REKOD: 'Rekod', AKAUN: 'Akaun', BUKU: 'Buku Minggu',
+  MINGGU: 'Mingguan', TAHUN: 'Tahunan', KIRA: 'Pengiraan', JADUAL: 'Jadual', REFLEK: 'Refleksi'
+};
+const JENIS = ['Pendapatan', 'Perbelanjaan', 'Simpanan', 'Pelaburan', 'Tabung'];
+const JENIS_REKOD = JENIS.concat(['Pindah']); // Pindah = antara akaun (contoh keluar ATM), tidak masuk jumlah A/B
+
+/* Senarai Mental Cleaning (daripada gambar yang dikongsi) */
+const KEMAS = {
+  Harian: {
+    Kitchen: ['wash dishes', 'disinfect sink', 'wipe stove top & oven', 'clean dining table', 'clean backsplash', 'disinfect countertops', 'sweep floors', 'empty trash bin'],
+    Bathrooms: ['wipe sink & countertops', 'clean mirrors', 'wipe tub/shower', 'clean toilet bowls & seats', 'wipe shower screens', 'sweep floors', 'empty trash bins'],
+    'Living Room': ['wipe table', 'straighten up'],
+    Bedrooms: ['make the bed', 'straighten up'],
+    'Laundry Room': ['do laundry', 'fold laundry', 'straighten up']
+  },
+  Mingguan: {
+    Kitchen: ['check expired foods', 'clean fridge shelves', 'degrease stove top & oven', 'clean inside cabinets', 'wipe down appliances & furniture', 'vacuum floors & rugs', 'mop floors'],
+    Bathrooms: ['clean sink & countertops', 'scrub tub/shower', 'deep clean toilet bowls & seats', 'clean limescale on shower screens', 'wash floors', 'disinfect faucets & door knobs', 'dust & vacuum rugs'],
+    'Living Room': ['dust', 'vacuum & mop floors', 'vacuum & wipe couch'],
+    Bedrooms: ['dust', 'vacuum', 'change sheets'],
+    'Laundry Room': ['dust', 'vacuum', 'wash floors']
+  },
+  Bulanan: {
+    Kitchen: ['deep clean stove top & oven', 'wash windows', 'clean blinds/curtains', 'deep clean appliances', 'clean exhaust hood', 'deep clean fridge', 'unclog & deep clean drain'],
+    Bathrooms: ['clean shower heads', 'clean blinds/curtains', 'wash windows', 'unclog & deep clean drains'],
+    'Living Room': ['wash windows', 'clean blinds/curtains', 'deep clean couch', 'wipe electronics'],
+    Bedrooms: ['wash windows', 'clean blinds/curtains'],
+    'Laundry Room': ['wash windows', 'clean blinds/curtains', 'clean washer & dryer']
+  }
+};
+
+/* Jadual harian — disalin daripada Keep "Life Schedule" (tidak diubah) */
+const BLOCKS = [
+  ['05:00', '06:00', ['Lil workout']],
+  ['06:00', '07:00', ['Shower', 'Wuduk', 'Solat Subuh', 'Cook']],
+  ['07:00', '08:00', ['Ready for work', 'Breakfast', 'Mandikan anak']],
+  ['12:00', '13:00', ['Lunch', 'Solat Zohor']],
+  ['16:45', '18:00', ['Solat Asar', "Read one page of Qur'an", 'Masak makan petang']],
+  ['18:00', '19:15', ['Get home from work', 'Mandikan anak', 'Get fresh air + anak', 'Masak']],
+  ['19:15', '20:30', ['Mandi', 'Solat Maghrib']],
+  ['20:30', '22:00', ['Solat Isyak', 'Dinner']],
+  ['22:00', '23:00', ['Brush teeth', 'Get ready to sleep', 'Reading books']],
+  ['23:00', '23:30', ['Turn off the phone']]
+];
+
+/* Refleksi diri — nota & peringatan (daripada gambar yang dikongsi) + pandangan Islam.
+   Format: [koleksi, emoji, tajuk, mesej asal, pandangan Islam, rujukan, catatan seimbang] */
+const REFLEKSI = [
+  ["Gaya & Aura", "🤫", "Jangan overshare", "Mystery attracts, not endless updates.", "Urusan peribadi dan aib tidak perlu dihebahkan. Dosa yang Allah tutup jangan kita buka sendiri. Kurangkan cerita yang tak perlu; berkata baik atau diam.", "HR Bukhari 6069, Muslim 2990; HR Bukhari 6018, Muslim 47", "Berkongsi dengan orang yang dipercayai untuk minta nasihat tetap dibenarkan."],
+  ["Gaya & Aura", "🧭", "Jangan terangkan standard — hidupkan ia", "They live them instead.", "Istiqamah: nilai ditunjuk melalui perbuatan, bukan kata-kata. Allah tegur orang yang menyuruh tetapi tidak melakukan.", "Hud 11:112; As-Saff 61:2-3; HR Muslim 38", "Menerangkan batas syarak kepada orang yang bertanya tetap perlu, dengan hikmah."],
+  ["Gaya & Aura", "👜", "Jangan bangga dengan kemewahan", "True wealth is quiet.", "Allah suka hamba yang bertaqwa, kaya hatinya dan tidak menonjol. Kesombongan menghalang daripada syurga; contohnya Qarun yang keluar bermegah dengan perhiasannya.", "HR Muslim 2965; Luqman 31:18; Al-Qasas 28:79; HR Muslim 91", "Menyebut nikmat sebagai tanda syukur (Ad-Duha 93:11) tidak mengapa jika tanpa riya'."],
+  ["Gaya & Aura", "🕊️", "Jangan melatah bila dihina", "Distance beats drama.", "Hamba Ar-Rahman menjawab orang jahil dengan salam dan kata yang selamat. Tolak keburukan dengan cara yang lebih baik. Orang kuat ialah yang mampu menahan marah.", "Al-Furqan 25:63; Fussilat 41:34; HR Bukhari 6114, Muslim 2609", "Menjauh untuk melindungi diri dan anak daripada mudarat dibenarkan, tetapi jangan putuskan silaturrahim atau memulau lebih tiga hari tanpa sebab syarie (HR Bukhari 6077, Muslim 2558)."],
+  ["Gaya & Aura", "🪪", "Jangan name-drop", "Presence needs no proof.", "Jangan menganggap diri suci atau lebih mulia. Kemuliaan di sisi Allah ialah taqwa, bukan kenalan atau kedudukan. Menunjuk-nunjuk boleh jatuh kepada riya' (syirik kecil).", "An-Najm 53:32; Al-Hujurat 49:13; HR Ahmad 23630", ""],
+  ["Gaya & Aura", "🧥", "Jangan kejar trend", "Style lasts beyond seasons.", "Makan, minum, berpakaian dan bersedekah tanpa berlebihan dan tanpa bangga. Pemboros itu saudara syaitan. Berhati-hati dengan menyerupai tanpa batas syarak.", "Al-A'raf 7:31; Al-Isra' 17:26-27; HR Nasa'i 2559; HR Abu Dawud 4031", "Mengikut fesyen yang halal dan menutup aurat tidak salah. Yang ditegur ialah boros dan bangga."],
+  ["Gaya & Aura", "🙅‍♀️", "Jangan over-apologize", "Especially for protecting their space.", "Allah tidak membebani seseorang melebihi kemampuannya. Diri, keluarga dan Tuhan masing-masing ada hak. Menjaga ruang sendiri bukan satu kesalahan.", "Al-Baqarah 2:286; HR Bukhari 1968", "Minta maaf apabila benar-benar bersalah tetap akhlak mulia: sebaik-baik pesalah ialah yang bertaubat (HR Tirmidzi 2499)."],
+  ["Gaya & Aura", "🦋", "Tak payah cuba jadi relatable", "Uniqueness is key.", "Manusia dijadikan berbeza untuk saling mengenali. Yang paling mulia di sisi Allah ialah yang paling bertaqwa, bukan yang paling menonjol. Elakkan sombong dengan keunikan.", "Al-Hujurat 49:13; HR Muslim 91", "Mesra dan rendah hati (tawadhuk) tetap sunnah. Unik tidak bermaksud menjauh."],
+  ["Gaya & Aura", "🎭", "Jangan berebut perhatian", "High-class energy just exists.", "Cinta kedudukan dan harta lebih merosakkan agama seseorang daripada dua serigala lapar yang dilepas ke dalam kandang kambing. Akhirat untuk orang yang tidak mahu menyombong.", "HR Tirmidzi 2376; Al-Qasas 28:83", ""],
+  ["Gaya & Aura", "🤝", "Jangan flex kenalan", "Real ones stay discreet.", "Orang yang berpura-pura memiliki apa yang tidak diberikan kepadanya ibarat pemakai dua pakaian palsu. Jangan ujub dengan kedudukan atau hubungan.", "HR Bukhari 5219, Muslim 2129; An-Najm 53:32", ""],
+  ["Gaya & Aura", "🌙", "Jangan terangkan kesunyian sendiri", "Silence speaks for itself.", "Berkata baik atau diam. Tidak setiap perkara perlu dijelaskan kepada semua orang.", "HR Bukhari 6018, Muslim 47", "Jika diam boleh mencetuskan salah faham atau fitnah, jelaskan dengan ringkas. Nabi SAW pernah berkata \"Ini Safiyyah\" (HR Bukhari 2035, Muslim 2175)."],
+  ["Gaya & Aura", "📵", "Jangan post semua benda", "Visibility isn't value.", "Amal yang tersembunyi lebih terpelihara; sedekah dengan senyap termasuk golongan yang dinaungi Allah. Kita diingatkan tentang orang yang menzahirkan perkara yang Allah tutup.", "HR Bukhari 660, Muslim 1031; HR Bukhari 6069, Muslim 2990", "Berkongsi ilmu atau kebaikan boleh jadi dakwah jika niat betul. Semak niat (HR Bukhari 1)."],
+  ["Gaya & Aura", "🪞", "Jangan turunkan standard", "Proximity can dilute quality.", "Seseorang itu atas agama temannya, jadi lihat siapa yang kita rapati. Kawan yang baik ibarat penjual minyak wangi; kawan yang buruk ibarat tukang besi.", "HR Abu Dawud 4833, Tirmidzi 2378; HR Bukhari 2101, Muslim 2628", "Tetap berbuat baik kepada semua. Pilih untuk rapat dengan yang membawa kepada kebaikan."],
+  ["Gaya & Aura", "🤐", "Jangan penuhkan ruang dengan kata-kata", "Silence often says more.", "Allah benci qila wa qal (banyak berkata tanpa faedah). Antara kebaikan Islam seseorang ialah meninggalkan perkara yang tidak berkaitan dengannya.", "HR Bukhari 1477, Muslim 593; HR Tirmidzi 2018, 2317", ""],
+  ["Gaya & Aura", "🔒", "Jangan sentiasa available", "Scarcity earns respect.", "Tuhanmu ada hak, dirimu ada hak dan keluargamu ada hak. Berikan setiap yang berhak akan haknya.", "HR Bukhari 1968", "Menolong saudara besar pahalanya (HR Muslim 2699). Tidak sentiasa ada bukan alasan untuk kedekut membantu orang yang benar-benar memerlukan. Utamakan anak dan keluarga dahulu."],
+  ["Gaya & Aura", "🌸", "Jangan cari validasi", "Presence does that naturally.", "Ikhlas: beramal kerana Allah, tidak mengharap balasan atau ucapan terima kasih. Amalan dinilai menurut niat.", "Al-Insan 76:9; HR Bukhari 1, Muslim 1907", ""],
+  ["Gaya & Aura", "💗", "Jangan mengata orang", "Their class shows in kindness.", "Ghibah ialah menyebut tentang saudara apa yang dia benci. Allah umpamakan seperti memakan daging saudara yang telah mati. Muslim sebenar ialah yang orang lain selamat daripada lidah dan tangannya.", "Al-Hujurat 49:12; HR Muslim 2589; HR Bukhari 10, Muslim 41", ""],
+  ["Gaya & Aura", "🧩", "Jangan paksa diri untuk belong", "If it's forced, it's not a fit.", "Roh-roh itu tentera yang dihimpunkan: yang saling mengenali akan bersatu, yang tidak serasi akan berselisih.", "HR Bukhari 3336, Muslim 2638", "Usaha berukhuwah dan bersabar dalam jemaah tetap dituntut (HR Tirmidzi 2166). Jangan tinggalkan semua tempat hanya kerana sedikit tidak selesa."],
+  ["Gaya & Aura", "🌿", "Jangan sangka lantang = kepimpinan", "Quiet influence lasts.", "Sederhanakan langkah dan rendahkan suara. Kelembutan tidak ada pada sesuatu melainkan menghiasinya. Setiap orang ialah pemimpin dan akan disoal tentang yang dipimpin.", "Luqman 31:19; HR Muslim 2594; HR Bukhari 893, Muslim 1829", ""],
+  ["Gaya & Aura", "🌟", "Jangan cuba disukai semua orang", "Respect beats approval.", "Sesiapa mencari redha Allah walaupun manusia murka, Allah redha kepadanya dan menjadikan manusia redha. Orang beriman tidak takut celaan pencela.", "HR Tirmidzi 2414; Al-Ma'idah 5:54", "Tidak perlu disukai semua, tetapi bergaullah dengan akhlak yang baik (HR Tirmidzi 1987)."],
+  ["Kerja & Karier", "⚡", "Tak perlu kerja keras, tapi kerja cepat", "You don't have to work hard, sayang. But, work fast.", "Bersungguh-sungguh pada perkara yang bermanfaat sambil memohon pertolongan Allah. Allah suka apabila seseorang melakukan kerja dengan itqan (teliti).", "HR Muslim 2664; HR al-Baihaqi (itqan, dinilai hasan)", "Cepat tetapi tetap teliti dan amanah."],
+  ["Kerja & Karier", "💬", "Jadi good talker", "Be a good talker.", "Kata-kata yang baik itu sedekah. Katakan kepada manusia perkataan yang baik.", "HR Bukhari 2989, Muslim 1009; Al-Baqarah 2:83", ""],
+  ["Kerja & Karier", "🧱", "Manager yang tak reti kerja memang wujud", "Manager yang tak tahu buat kerja tu, wujud ya adik adik.", "Apabila urusan diserahkan kepada yang bukan ahlinya, tunggulah kerosakan. Sabar dan bekerja dengan bijak.", "HR Bukhari 59", "Kritik dengan adab melalui saluran yang betul. Jangan jadikan ia ghibah."],
+  ["Kerja & Karier", "🌱", "Good manager masih wujud", "Tak semua manager bodoh.", "Jauhi kebanyakan prasangka. Orang yang tidak berterima kasih kepada manusia tidak bersyukur kepada Allah.", "Al-Hujurat 49:12; HR Abu Dawud 4811, Tirmidzi 1954", "Berhati-hati tetapi jangan menyamaratakan."],
+  ["Kerja & Karier", "🧠", "Learn to manage your manager", "Learn to manage your manager, okay?", "Agama itu nasihat, termasuk kepada pemimpin. Musa dan Harun diperintah bercakap lembut walaupun kepada Firaun.", "HR Muslim 55; Taha 20:44", "Dengan adab dan ikhlas, bukan mengampu atau menipu."],
+  ["Kerja & Karier", "🤲", "Ringankan tulang bantu orang", "Selalu selalu lah ringankan tulang membantu orang lain and ease people work!", "Allah sentiasa menolong hamba selagi hamba itu menolong saudaranya. Sebaik-baik manusia ialah yang paling bermanfaat kepada manusia.", "HR Muslim 2699; HR al-Tabrani (dinilai hasan)", "Tetap jaga hak diri dan anak dahulu."],
+  ["Kerja & Karier", "🌟", "Buat orang rasa kehilangan bila kita pergi", "Make people felt the great loss when you leave.", "Doa Nabi Ibrahim: jadikan aku buah tutur yang baik di kalangan orang kemudian. Kerja dengan itqan.", "Asy-Syu'ara' 26:84; HR al-Baihaqi (itqan)", "Niat kerana Allah, bukan kerana mahu dipuji."],
+  ["Kerja & Karier", "🛡️", "Tak semua rakan sekerja itu kawan", "Not all officemate could be your friends. Be careful.", "Orang beriman tidak disengat dua kali dari lubang yang sama. Lihat siapa yang kita rapati.", "HR Bukhari 6133, Muslim 2998; HR Abu Dawud 4833", "Berwaspada tidak sama dengan berprasangka atau mengumpat. Tetap berakhlak baik."],
+  ["Kerja & Karier", "🧳", "Cari kerja masa masih ada kerja", "Best time you want to find a job is when you have a job.", "Ikat untamu, kemudian bertawakal. Sesiapa bertawakal kepada Allah, Dia mencukupkannya.", "HR Tirmidzi 2517; At-Talaq 65:3", "Jangan gunakan waktu kerja majikan untuk mencari kerja; jaga amanah."],
+  ["Kerja & Karier", "💼", "Berunding bila kedudukan kukuh", "Best time to DEMANDING a job or good pay is when you have a very good and comfortable job.", "Urusan muamalah atas dasar suka sama suka. Mukmin yang kuat lebih baik dan lebih disukai Allah.", "An-Nisa' 4:29; HR Muslim 2664", "Tuntut hak dengan adab dan tanpa sombong."],
+  ["Kerja & Karier", "🌙", "Dream job susah dapat, Allah bagi yang terbaik", "It's quite difficult to find your dream job. Allah give what is best for you.", "Boleh jadi kamu benci sesuatu padahal ia baik bagimu. Urusan mukmin semuanya baik: bersyukur ketika senang, bersabar ketika susah.", "Al-Baqarah 2:216; HR Muslim 2999", "Tetap berusaha dan berdoa."],
+  ["Kerja & Karier", "📈", "Gaji sekarang pengaruh gaji seterusnya", "Adik, your current salary will impact your next salary.", "Tiada makanan yang lebih baik daripada hasil usaha tangan sendiri.", "HR Bukhari 2072", "Pastikan pendapatan halal dan cukup. Rezeki akhirnya di tangan Allah."],
+  ["Kerja & Karier", "🚀", "Kenaikan 90% itu mungkin", "Adik, do believe that getting more than 90% increment is possible.", "Sesiapa bertaqwa, Allah beri jalan keluar dan rezeki dari arah yang tidak disangka. Allah menurut sangkaan hamba-Nya kepada-Nya.", "At-Talaq 65:2-3; HR Bukhari 7405, Muslim 2675", "Cita-cita besar bersama usaha. Syukur dengan yang ada."],
+  ["Kerja & Karier", "💰", "Gaji 5 angka sebelum 30 boleh dicapai", "5 figures salary before 30 is achievable.", "Sebaik-baik harta ialah harta yang baik di tangan orang soleh. Kaya itu bukan banyaknya harta, tetapi kaya jiwa.", "HR Ahmad 17763; HR Bukhari 6446, Muslim 1051", "Harta ialah alat, bukan matlamat. Jangan lupa zakat dan sedekah."],
+  ["Kerja & Karier", "🏁", "Pimpin aktiviti bila ada peluang", "Please lead any activity if you have any opportunity.", "Setiap kamu ialah pemimpin dan akan disoal tentang yang dipimpin.", "HR Bukhari 893, Muslim 1829", "Memimpin itu amanah. Jangan merebut jawatan (HR Muslim 1652)."],
+  ["Kerja & Karier", "🚧", "Jangan ambil tanggungjawab di luar skop", "JANGAN, DON'T! simply take responsibility that's beyond your work scope.", "Allah tidak membebani seseorang melainkan sesuai kemampuannya. Kezaliman itu diharamkan sesama manusia.", "Al-Baqarah 2:286; HR Muslim 2577", "Bezakan rajin membantu dengan dibuli. Membantu secara sukarela itu terpuji."],
+  ["Kerja & Karier", "🙏", "Salah? Mengaku", "Kalau buat salah, mengaku. Admit it. Don't argue. Say sorry.", "Setiap anak Adam melakukan kesalahan; sebaik-baik pesalah ialah yang bertaubat. Adam dan Hawa berkata \"Ya Tuhan, kami telah menzalimi diri kami\".", "HR Tirmidzi 2499; Al-A'raf 7:23", "Mengaku dan baiki, bukan lari daripada tanggungjawab."],
+  ["Kerja & Karier", "📣", "Kerja kena ditunjuk", "Zaman sekarang, buat kerja kena tunjuk. Show off you punye kerja.", "Nabi Yusuf menampilkan kemahirannya: \"Jadikan aku bendahari, aku pandai menjaga lagi berpengetahuan\". Nikmat Tuhan disebut sebagai syukur.", "Yusuf 12:55; Ad-Duha 93:11", "Tunjuk hasil, bukan riya'. Semak niat (HR Bukhari 1)."],
+  ["Kerja & Karier", "🗣️", "Orang akan bercakap tentang kita", "Do a good job people will talk about you. Do a bad job they will talk about you even more.", "Pujian orang beriman terhadap seseorang menjadi saksi Allah di bumi. Jaga nama baik dengan amal yang baik.", "HR Bukhari 1367, Muslim 949", "Jaga nama baik tetapi jangan jadi hamba pandangan manusia (lihat Gaya & Aura no. 20)."],
+  ["Kerja & Karier", "🍃", "Jangan stres, kawal emosi", "Never stress over your job. Stress is just state of mind.", "Dengan mengingati Allah hati menjadi tenang. Kuat itu ialah mampu menahan marah.", "Ar-Ra'd 13:28; HR Bukhari 6114, Muslim 2609", "Stres itu nyata. Berehat, berbincang dengan orang dipercayai atau dapatkan bantuan profesional bukan tanda lemah; setiap penyakit ada penawarnya (HR Bukhari 5678)."],
+  ["Minda Tenang", "✍️", "Tulis di atas kertas", "Write things down. Your mind is for thinking, not storage.", "Allah mengajar manusia dengan pena. Menulis menjaga urusan, dan muhasabah diri ialah melihat apa yang sudah disediakan untuk esok.", "Al-Alaq 96:4; Al-Baqarah 2:282; Al-Hashr 59:18", ""],
+  ["Minda Tenang", "🌿", "Selesa bersendirian tanpa rasa sunyi", "Learn to be alone without feeling lonely.", "Mengingati Allah di tempat sunyi hingga mengalir air mata termasuk golongan yang dinaungi Allah. Dia bersama kita di mana sahaja.", "HR Bukhari 660, Muslim 1031; Al-Hadid 57:4", "Bersendirian untuk muhasabah, bukan mengasingkan diri. Tangan Allah bersama jemaah (HR Tirmidzi 2166)."],
+  ["Minda Tenang", "🤍", "Diam itu kuat", "Silence is powerful. No music. No phone. No talking.", "Berkata baik atau diam. Tafakur memikirkan kejadian langit dan bumi, bersoal jawab dengan diri sendiri.", "HR Bukhari 6018, Muslim 47; Ali 'Imran 3:191; Al-Hashr 59:18", "Boleh diisi dengan zikir, solat sunat atau tafakur."]
+];
+
+/* ---------------- Asas ---------------- */
+function P_() { return PropertiesService.getScriptProperties(); }
+function SS_() {
+  const id = P_().getProperty('SSID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+}
+function cfg_(kod) {
+  const sh = SS_().getSheetByName(NS.TETAP);
+  const v = sh.getRange(1, 1, sh.getLastRow(), 3).getValues();
+  for (let i = 0; i < v.length; i++) if (v[i][0] === kod) return v[i][2];
+  return '';
+}
+function data_(name) {
+  const sh = SS_().getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+}
+function fmt_(d, f) { return Utilities.formatDate(d, TZ, f); }
+function dtParse_(dateStr, timeStr) { return new Date(dateStr + 'T' + timeStr + ':00+08:00'); }
+function info_(msg) { try { SpreadsheetApp.getUi().alert(msg); } catch (e) { Logger.log(msg); } }
+function val_(R, k) { return String(R[k] == null ? '' : R[k]).trim(); }
+function parseDate_(s) {
+  const m = /(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+  return m ? dtParse_(m[1] + '-' + m[2] + '-' + m[3], '12:00') : null;
+}
+function parseDT_(s) {
+  const m = /(\d{4})-(\d{2})-(\d{2})\D+(\d{1,2}):(\d{2})/.exec(String(s || ''));
+  return m ? dtParse_(m[1] + '-' + m[2] + '-' + m[3], ('0' + m[4]).slice(-2) + ':' + m[5]) : null;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Sistem Saya')
+    .addItem('1. Setup Sheet (sekali)', 'setup')
+    .addItem('2. Pasang semua (jadual & pencetus)', 'pasangSemua')
+    .addItem('Tambah tab Jadual (Sheet sedia ada)', 'tambahJadual')
+    .addItem('Tambah tab Refleksi (Sheet sedia ada)', 'tambahRefleksi')
+    .addItem('Tunjuk pautan web app', 'tunjukPautan')
+    .addItem('Hantar laporan bulanan sekarang', 'laporanBulanan')
+    .addToUi();
+}
+
+/* ---------------- Setup Sheet ---------------- */
+function mk_(ss, name, headers, color) {
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setFontWeight('bold').setBackground(color || '#1f3a5f').setFontColor('#ffffff').setWrap(true);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function dvList_(sh, a1, list) {
+  sh.getRange(a1).setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(list, true).setAllowInvalid(false).build());
+}
+function dvRange_(sh, a1, range) {
+  sh.getRange(a1).setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInRange(range, true).setAllowInvalid(true).build());
+}
+function seed_(sh, rows) {
+  if (sh.getLastRow() === 1 && rows.length) sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+}
+function head_(sh, a1, color) {
+  sh.getRange(a1).setFontWeight('bold').setBackground(color).setFontColor('#ffffff').setWrap(true);
+}
+
+/* Senarai akaun daripada pelan kewangan (baki awal = angka terakhir diketahui; kemas kini dengan baki sebenar) */
+const AKAUN_ASAL = [
+  // FS = saya, HS = anak. Baki awal = baki sebelum 25 Nov 2026
+  ['CIMB FS', 30.53, 'Octosavers Account-i (akaun utama); app 429.72 pada 1 Dis 2026'],
+  ['TNG FS', 28.22, 'TNG eWallet; app 22.12 pada 1 Dis 2026'],
+  ['AEON FS', 0.16, 'Daripada sheet asal'],
+  ['BIMB FS', 365.05, 'Bank Islam; app 385.05 pada 1 Dis 2026'],
+  ['ASNB FS', 0, 'ASB — kolam simpanan bulanan (waterfall); app 800 pada 1 Dis 2026'],
+  ['TH FS', 0, 'Tabung Haji — baki sebenar belum diketahui'],
+  ['Tunai FS', 0, 'Isi duit tunai jika ada'],
+  ['Lain-lain', 4, 'Daripada sheet asal'],
+  ['BIMB HS', 1497, 'Bank Islam anak; app 1,597 pada 1 Dis 2026'],
+  ['ASNB HS', 1021.25, 'Anggaran lama (sebelum RM85 pada 25 Nov) — kemas kini'],
+  ['TH HS', 1021.25, 'Anggaran lama (sebelum RM85 pada 25 Nov) — kemas kini'],
+  ['SSPN HS', 260.27, 'app 280.27 pada 1 Dis 2026 (selepas RM20 simpanan 25 Nov)']
+];
+
+// Formula Akaun: baki awal + pendapatan - (semua keluar daripada akaun ini) + (masuk melalui "Ke akaun")
+function akaunFormula_(sh) {
+  for (let r = 2; r <= 20; r++) {
+    sh.getRange(r, 3).setFormula('=IF(A' + r + '="","",N(B' + r + ')+SUMIFS(Rekod!$E:$E,Rekod!$B:$B,A' + r + ',Rekod!$C:$C,"Pendapatan")-(SUMIFS(Rekod!$E:$E,Rekod!$B:$B,A' + r + ')-SUMIFS(Rekod!$E:$E,Rekod!$B:$B,A' + r + ',Rekod!$C:$C,"Pendapatan"))+SUMIFS(Rekod!$E:$E,Rekod!$H:$H,A' + r + '))');
+    sh.getRange(r, 5).setFormula('=IF(OR(A' + r + '="",D' + r + '=""),"",D' + r + '-C' + r + ')');
+  }
+  sh.getRange('B2:E20').setNumberFormat('#,##0.00');
+  sh.getRange('F1').setValue('Nota');
+  sh.getRange('H1').setValue('Simpanan/Pelaburan/Tabung/Pindah: isi "Ke akaun" di Rekod supaya baki ASB/TH/SSPN naik. "Beza" bukan 0 = ada transaksi belum direkod (atau dividen/untung).').setWrap(true);
+  sh.setColumnWidth(1, 180); sh.setColumnWidth(4, 200); sh.setColumnWidth(6, 330); sh.setColumnWidth(8, 330);
+}
+
+// Jalankan sekali pada Sheet sedia ada: tambah akaun yang belum ada + betulkan formula (tak padam apa-apa)
+function tambahAkaun() {
+  const ss = SS_(), sh = ss.getSheetByName(NS.AKAUN);
+  const ada = {};
+  sh.getRange(2, 1, 19, 1).getValues().forEach(function (r) { if (r[0]) ada[String(r[0]).trim()] = true; });
+  AKAUN_ASAL.forEach(function (a) {
+    if (ada[a[0]]) return;
+    const kosong = sh.getRange(2, 1, 19, 1).getValues().map(function (r) { return r[0]; }).indexOf('');
+    if (kosong < 0) return;
+    sh.getRange(kosong + 2, 1, 1, 2).setValues([[a[0], a[1]]]);
+    sh.getRange(kosong + 2, 6).setValue(a[2]);
+  });
+  akaunFormula_(sh);
+  const rk = ss.getSheetByName(NS.REKOD);
+  if (!rk.getRange('H1').getValue()) { rk.getRange('H1').setValue('Ke akaun (Pindah / simpanan)').setFontWeight('bold').setBackground('#1f7a8c').setFontColor('#ffffff').setWrap(true); }
+  rk.getRange('A2:A5000').setNumberFormat('dd/MM/yyyy HH:mm');
+  dvRange_(ss.getSheetByName(NS.REKOD), 'B2:B5000', sh.getRange('A2:A20'));
+  dvRange_(ss.getSheetByName(NS.REKOD), 'H2:H5000', sh.getRange('A2:A20'));
+  info_('Senarai akaun dikemas kini. Isi "Baki awal" / "Baki sebenar" mengikut screenshot app bank anda.');
+}
+
+// Ringkasan bulanan tab Bajet: label (F) sebagai teks, formula (G) berasingan
+function bajetRingkasan_(sh) {
+  sh.getRange('F2:F6').setValues([['Jumlah pendapatan'], ['Jumlah perbelanjaan'], ['Jumlah simpanan'], ['Baki'], ['Status']]);
+  sh.getRange('G2:G6').setFormulas([
+    ['=SUMIF(B:B,"Pendapatan",C:C)'],
+    ['=SUMIF(B:B,"Perbelanjaan",C:C)'],
+    ['=SUMIF(B:B,"Simpanan",C:C)'],
+    ['=G2-G3-G4'],
+    ['=IF(G5<0,"⚠ Defisit — semak pendapatan lain / kurangkan","✔ Seimbang")']
+  ]);
+  sh.getRange('G2:G5').setNumberFormat('#,##0.00');
+}
+// Jalankan sekali jika tab Bajet sudah wujud dan F2:F6 ralat (tak ganggu data lain)
+function betulkanBajet() {
+  bajetRingkasan_(SS_().getSheetByName(NS.BAJET));
+  info_('Ringkasan tab Bajet dibetulkan.');
+}
+
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  ss.setSpreadsheetTimeZone(TZ);
+  P_().setProperty('SSID', ss.getId());
+  const BIRU = '#1f3a5f', HIJAU = '#1b6b4a', JINGGA = '#a65a12', TEAL = '#1f7a8c';
+  const now = new Date();
+  const thn = Number(fmt_(now, 'yyyy')), bln = Number(fmt_(now, 'M'));
+
+  // Tetapan (baris tetap 2..9)
+  let sh = mk_(ss, NS.TETAP, ['Kod', 'Tetapan', 'Nilai', 'Nota'], '#555555');
+  sh.getRange('C9').setNumberFormat('@');
+  seed_(sh, [
+    ['EMEL', 'Emel pemilik (notifikasi)', Session.getEffectiveUser().getEmail(), ''],
+    ['GAJI', 'Gaji kasar peribadi (RM)', 2100, ''],
+    ['POTONGAN', 'Potongan wajib peribadi (RM)', 260.75, 'Anggaran — semak slip gaji'],
+    ['LAIN', 'Pendapatan lain (RM)', 0, 'Isi jika ada'],
+    ['KOLAM', 'Kolam simpanan bulanan (RM)', 600, 'Tetap'],
+    ['HAD_HARI', 'Deadline paling jauh (hari dari hari ini)', 60, 'Anti-spam halaman hantar tugasan'],
+    ['JENIS_KOLAM', 'Jenis rekod yang masuk kolam waterfall tabung', 'Tabung', 'Rujuk jenis di tab Rekod'],
+    ['PIN', 'PIN halaman pemilik (tukar sendiri)', String(Math.floor(100000 + Math.random() * 900000)), 'Tukar PIN = semua peranti perlu masuk semula']
+  ]);
+  sh.getRange('C6:C6').setNumberFormat('0');
+  sh.setColumnWidth(2, 300); sh.setColumnWidth(3, 130); sh.setColumnWidth(4, 300);
+
+  // Tugasan (15 lajur; lajur O = rujukan Google Tasks)
+  sh = mk_(ss, NS.TUGAS, ['ID', 'Dihantar', 'Skop', 'Sumber', 'Pemberi', 'Emel pemberi', 'Tajuk', 'Butiran',
+    'Pautan', 'Keutamaan', 'Deadline', 'Status', 'Hasil / maklum balas', 'Siap pada', 'Rujukan Tasks'], BIRU);
+  dvList_(sh, 'C2:C2000', ['Peribadi', 'Korporat']);
+  dvList_(sh, 'D2:D2000', ['Orang lain', 'Sendiri']);
+  dvList_(sh, 'J2:J2000', ['Tinggi', 'Sederhana', 'Rendah']);
+  dvList_(sh, 'L2:L2000', ['Baru', 'Sedang dibuat', 'Siap']);
+  sh.getRange('B2:B2000').setNumberFormat('d mmm yyyy hh:mm');
+  sh.getRange('K2:K2000').setNumberFormat('ddd d mmm yyyy hh:mm');
+  sh.getRange('N2:N2000').setNumberFormat('d mmm yyyy hh:mm');
+  sh.setColumnWidth(7, 220); sh.setColumnWidth(8, 300); sh.setColumnWidth(11, 170);
+  sh.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$L2="Siap"').setBackground('#dff3e6').setRanges([sh.getRange('A2:O2000')]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($K2<>"",$L2<>"Siap",$K2<NOW())').setBackground('#fde2e2').setRanges([sh.getRange('A2:O2000')]).build()
+  ]);
+
+  // Pencapaian
+  sh = mk_(ss, NS.WINS, ['Tarikh', 'Kategori', 'Apa yang dibuat', 'Hasil / impak', 'Bukti (pautan)'], HIJAU);
+  dvList_(sh, 'B2:B2000', ['Kerani', 'Sticker bengkel', 'Juruwang', 'Lain-lain']);
+  sh.getRange('A2:A2000').setNumberFormat('d mmm yyyy'); sh.setColumnWidth(3, 300); sh.setColumnWidth(4, 260);
+
+  // ---- BUKU WANG SAKU ----
+  // Rekod (satu lejar; semua transaksi tanpa tunai)
+  sh = mk_(ss, NS.REKOD, ['Tarikh', 'Akaun', 'Jenis', 'Sumber / Butiran', 'RM', 'Keperluan / Kehendak', 'Nota', 'Ke akaun (Pindah / simpanan)'], TEAL);
+  dvList_(sh, 'C2:C5000', JENIS_REKOD);
+  dvList_(sh, 'F2:F5000', ['Keperluan', 'Kehendak']);
+  sh.getRange('A2:A5000').setNumberFormat('d mmm yyyy'); sh.getRange('E2:E5000').setNumberFormat('#,##0.00');
+  sh.setColumnWidth(2, 130); sh.setColumnWidth(4, 260); sh.setColumnWidth(6, 150); sh.setColumnWidth(7, 220);
+
+  // Akaun (bank, e-wallet, tunai, ASB, TH, SSPN — saya dan anak)
+  sh = mk_(ss, NS.AKAUN, ['Akaun', 'Baki awal (RM)', 'Baki dikira (RM)', 'Baki sebenar dalam app (RM)', 'Beza (RM)', 'Nota'], TEAL);
+  seed_(sh, AKAUN_ASAL.map(function (a) { return [a[0], a[1], '', '', '', a[2]]; }));
+  akaunFormula_(sh);
+  dvRange_(ss.getSheetByName(NS.REKOD), 'B2:B5000', sh.getRange('A2:A20'));
+  dvRange_(ss.getSheetByName(NS.REKOD), 'H2:H5000', sh.getRange('A2:A20'));
+
+  // Buku Minggu (paparan seperti muka surat mingguan buku)
+  sh = ss.getSheetByName(NS.BUKU) || ss.insertSheet(NS.BUKU);
+  sh.clear();
+  sh.getRange('A1:B5').setValues([['Tahun', thn], ['Bulan (1-12)', bln], ['Minggu (1-4; 4 = minggu 4 & 5)', 1], ['Dari', ''], ['Hingga', '']]);
+  sh.getRange('B4').setFormula('=DATE(B1,B2,(B3-1)*7+1)');
+  sh.getRange('B5').setFormula('=IF(B3=4,EOMONTH(B4,0),B4+6)');
+  sh.getRange('B4:B5').setNumberFormat('d mmm yyyy');
+  sh.getRange('A1:B3').setBackground('#fff8e1').setFontWeight('bold');
+  sh.getRange('B1:B3').setBackground('#ffe082');
+  dvList_(sh, 'B2', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+  dvList_(sh, 'B3', ['1', '2', '3', '4']);
+  const kr = 'Rekod!$C$2:$C$5000', kt = 'Rekod!$A$2:$A$5000', ke = 'Rekod!$E$2:$E$5000', kf = 'Rekod!$F$2:$F$5000';
+  const rng = kt + ',">="&$B$4,' + kt + ',"<"&($B$5+1)';
+  sh.getRange('D1:D5').setValues([['Jumlah Pendapatan A'], ['Jumlah Perbelanjaan B'], ['   • Keperluan'], ['   • Kehendak'], ['Simpanan A−B']]).setFontWeight('bold');
+  sh.getRange('E1').setFormula('=SUMIFS(' + ke + ',' + kr + ',"Pendapatan",' + rng + ')');
+  sh.getRange('E2').setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + rng + ')');
+  sh.getRange('E3').setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + kf + ',"Keperluan",' + rng + ')');
+  sh.getRange('E4').setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + kf + ',"Kehendak",' + rng + ')');
+  sh.getRange('E5').setFormula('=E1-E2');
+  sh.getRange('E1:E5').setNumberFormat('#,##0.00').setFontWeight('bold');
+  sh.getRange('A7:C7').setValues([['Tarikh', 'Pendapatan A — Sumber', 'RM']]);
+  sh.getRange('E7:H7').setValues([['Tarikh', 'Perbelanjaan B — Butiran', 'RM', 'Keperluan / Kehendak']]);
+  head_(sh, 'A7:C7', HIJAU); head_(sh, 'E7:H7', '#8a2b2b');
+  sh.getRange('A8').setFormula('=IFERROR(FILTER({Rekod!$A$2:$A$5000,Rekod!$D$2:$D$5000,Rekod!$E$2:$E$5000},' + kr + '="Pendapatan",' + kt + '>=$B$4,' + kt + '<$B$5+1),"Tiada rekod")');
+  sh.getRange('E8').setFormula('=IFERROR(FILTER({Rekod!$A$2:$A$5000,Rekod!$D$2:$D$5000,Rekod!$E$2:$E$5000,Rekod!$F$2:$F$5000},' + kr + '="Perbelanjaan",' + kt + '>=$B$4,' + kt + '<$B$5+1),"Tiada rekod")');
+  sh.getRange('A8:A200').setNumberFormat('d mmm'); sh.getRange('E8:E200').setNumberFormat('d mmm');
+  sh.getRange('C8:C200').setNumberFormat('#,##0.00'); sh.getRange('G8:G200').setNumberFormat('#,##0.00');
+  sh.getRange('E1:E5').setNumberFormat('#,##0.00');
+  sh.setColumnWidth(1, 200); sh.setColumnWidth(2, 220); sh.setColumnWidth(3, 90); sh.setColumnWidth(4, 190);
+  sh.setColumnWidth(5, 90); sh.setColumnWidth(6, 220); sh.setColumnWidth(7, 90); sh.setColumnWidth(8, 150);
+
+  // Mingguan (jumlah mingguan + simpanan terkumpul mingguan)
+  sh = ss.getSheetByName(NS.MINGGU) || ss.insertSheet(NS.MINGGU);
+  sh.clear();
+  sh.getRange('A1:A2').setValues([['Tahun'], ['Bulan']]);
+  sh.getRange('B1').setFormula("='Buku Minggu'!B1"); sh.getRange('B2').setFormula("='Buku Minggu'!B2");
+  sh.getRange('C1').setValue('← ikut tab Buku Minggu (tukar di sana)').setFontColor('#777777');
+  sh.getRange('A4:H4').setValues([['Minggu', 'Dari', 'Hingga', 'Pendapatan A', 'Perbelanjaan B', 'Keperluan', 'Kehendak', 'Simpanan A−B']]);
+  head_(sh, 'A4:H4', BIRU);
+  const lbl = ['Minggu 1', 'Minggu 2', 'Minggu 3', 'Minggu 4 & 5'];
+  for (let w = 1; w <= 4; w++) {
+    const r = 4 + w;
+    const rg = kt + ',">="&$B' + r + ',' + kt + ',"<"&($C' + r + '+1)';
+    sh.getRange(r, 1).setValue(lbl[w - 1]);
+    sh.getRange(r, 2).setFormula('=DATE($B$1,$B$2,' + ((w - 1) * 7 + 1) + ')');
+    sh.getRange(r, 3).setFormula(w === 4 ? '=EOMONTH(B' + r + ',0)' : '=B' + r + '+6');
+    sh.getRange(r, 4).setFormula('=SUMIFS(' + ke + ',' + kr + ',"Pendapatan",' + rg + ')');
+    sh.getRange(r, 5).setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + rg + ')');
+    sh.getRange(r, 6).setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + kf + ',"Keperluan",' + rg + ')');
+    sh.getRange(r, 7).setFormula('=SUMIFS(' + ke + ',' + kr + ',"Perbelanjaan",' + kf + ',"Kehendak",' + rg + ')');
+    sh.getRange(r, 8).setFormula('=D' + r + '-E' + r);
+  }
+  sh.getRange('A9').setValue('Jumlah bulan');
+  sh.getRange('D9:H9').setFormulas([['=SUM(D5:D8)', '=SUM(E5:E8)', '=SUM(F5:F8)', '=SUM(G5:G8)', '=SUM(H5:H8)']]);
+  sh.getRange('A9:H9').setFontWeight('bold').setBackground('#e6ebf0');
+  sh.getRange('A11').setValue('Simpanan Terkumpul Mingguan').setFontWeight('bold').setFontSize(13);
+  sh.getRange('A12:D12').setValues([['Minggu', 'Simpanan', 'Pelaburan', 'Tabung']]); head_(sh, 'A12:D12', HIJAU);
+  for (let w = 1; w <= 4; w++) {
+    const r = 12 + w, s = 4 + w;
+    const rg = kt + ',">="&$B' + s + ',' + kt + ',"<"&($C' + s + '+1)';
+    sh.getRange(r, 1).setValue(lbl[w - 1]);
+    ['Simpanan', 'Pelaburan', 'Tabung'].forEach(function (j, i) {
+      sh.getRange(r, 2 + i).setFormula('=SUMIFS(' + ke + ',' + kr + ',"' + j + '",' + rg + ')');
+    });
+  }
+  sh.getRange('A17').setValue('Jumlah');
+  sh.getRange('B17:D17').setFormulas([['=SUM(B13:B16)', '=SUM(C13:C16)', '=SUM(D13:D16)']]);
+  sh.getRange('A17:D17').setFontWeight('bold').setBackground('#e6ebf0');
+  sh.getRange('B5:C8').setNumberFormat('d mmm'); sh.getRange('D5:H9').setNumberFormat('#,##0.00'); sh.getRange('B13:D17').setNumberFormat('#,##0.00');
+  sh.setColumnWidth(1, 140); for (let c = 2; c <= 8; c++) sh.setColumnWidth(c, 120);
+
+  // Tahunan (Jadual Simpanan, Pelaburan dan Tabungan Bulanan)
+  sh = ss.getSheetByName(NS.TAHUN) || ss.insertSheet(NS.TAHUN);
+  sh.clear();
+  sh.getRange('A1').setValue('Tahun'); sh.getRange('B1').setValue(thn);
+  sh.getRange('A1:B1').setBackground('#ffe082').setFontWeight('bold');
+  sh.getRange('A3:D3').setValues([['Bulan', 'Jumlah Simpanan (RM)', 'Jumlah Pelaburan (RM)', 'Jumlah Tabungan (RM)']]); head_(sh, 'A3:D3', HIJAU);
+  const jn = ['Simpanan', 'Pelaburan', 'Tabung'];
+  sh.getRange('A4').setValue('Jumlah Tahun Lepas');
+  jn.forEach(function (j, i) {
+    sh.getRange(4, 2 + i).setFormula('=SUMIFS(' + ke + ',' + kr + ',"' + j + '",' + kt + ',"<"&DATE($B$1,1,1))');
+  });
+  const bn = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+  for (let m = 1; m <= 12; m++) {
+    const r = 4 + m;
+    sh.getRange(r, 1).setValue(bn[m - 1]);
+    jn.forEach(function (j, i) {
+      sh.getRange(r, 2 + i).setFormula('=SUMIFS(' + ke + ',' + kr + ',"' + j + '",' + kt + ',">="&DATE($B$1,' + m + ',1),' + kt + ',"<"&DATE($B$1,' + (m + 1) + ',1))');
+    });
+  }
+  sh.getRange('A17').setValue('Jumlah Keseluruhan Tahun Ini');
+  sh.getRange('B17:D17').setFormulas([['B', 'C', 'D'].map(function (c) { return '=' + c + '4+SUM(' + c + '5:' + c + '16)'; })]);
+  sh.getRange('A17:D17').setFontWeight('bold').setBackground('#e6ebf0');
+  sh.getRange('B4:D17').setNumberFormat('#,##0.00');
+  sh.setColumnWidth(1, 230); for (let c = 2; c <= 4; c++) sh.setColumnWidth(c, 170);
+
+  // Pengiraan (muka surat 83: pengiraan simpanan/pelaburan terkumpul)
+  sh = ss.getSheetByName(NS.KIRA) || ss.insertSheet(NS.KIRA);
+  sh.clear();
+  sh.getRange('A1').setValue('Pengiraan Simpanan / Pelaburan Terkumpul').setFontWeight('bold').setFontSize(14);
+  sh.getRange('A3:B6').setValues([['A) Simpanan asal (RM)', 100], ['Kadar faedah / pulangan setahun (F)', 0.1], ['Tempoh (tahun) — m', 2], ['Baki selepas tempoh (RM)', '']]);
+  sh.getRange('B6').setFormula('=B3*(1+B4)^B5'); sh.getRange('B4').setNumberFormat('0.0%'); sh.getRange('B3').setNumberFormat('#,##0.00'); sh.getRange('B6').setNumberFormat('#,##0.00');
+  sh.getRange('A3:B5').setBackground('#fff8e1'); sh.getRange('A6:B6').setFontWeight('bold');
+  sh.getRange('A7').setValue('Rumus: Simpanan Asal × (1 + F)^m');
+  sh.getRange('A9').setValue('B/C) Simpanan setiap tahun, kadar boleh berbeza').setFontWeight('bold');
+  sh.getRange('A10:D10').setValues([['Tahun', 'Simpanan tahun itu (RM)', 'Kadar F tahun itu', 'Baki akhir tahun (RM)']]); head_(sh, 'A10:D10', BIRU);
+  for (let y = 1; y <= 10; y++) {
+    const r = 10 + y;
+    sh.getRange(r, 1).setValue(y);
+    sh.getRange(r, 4).setFormula('=IF(B' + r + '="","",(N(D' + (r - 1) + ')+B' + r + ')*(1+N(C' + r + ')))');
+  }
+  sh.getRange('B11:C12').setValues([[100, 0.1], [100, 0.12]]);
+  sh.getRange('B11:C20').setBackground('#fff8e1');
+  sh.getRange('B11:B20').setNumberFormat('#,##0.00'); sh.getRange('C11:C20').setNumberFormat('0.0%'); sh.getRange('D11:D20').setNumberFormat('#,##0.00');
+  sh.getRange('A22').setValue('Rumus tahun ke-n: (Baki tahun lalu + Simpanan tahun n) × (1 + F tahun n). Contoh buku: RM100 @10% = RM110.00; tahun 2 @12% = (110 + 100) × 1.12 = RM235.20.').setWrap(true);
+  sh.getRange('A23').setValue('Nota: bagi perbankan Islam, kadar pulangan hanyalah sebagai rujukan sahaja. Kadar sebenar hanya akan diketahui pada tempoh matang atau pada tarikh wang itu dikeluarkan.').setWrap(true);
+  sh.setColumnWidth(1, 270); sh.setColumnWidth(2, 190); sh.setColumnWidth(3, 150); sh.setColumnWidth(4, 190);
+
+  // Bajet
+  sh = mk_(ss, NS.BAJET, ['Item', 'Kategori', 'Jumlah / bulan (RM)'], BIRU);
+  seed_(sh, [
+    ['Gaji bersih', 'Pendapatan', '=Tetapan!C3-Tetapan!C4'],
+    ['Pendapatan lain', 'Pendapatan', '=Tetapan!C5'],
+    ['PTPTN (auto-potong)', 'Perbelanjaan', 126],
+    ['Telefon (XOX)', 'Perbelanjaan', 20],
+    ['YouTube Premium', 'Perbelanjaan', 21],
+    ['Makan & keperluan rumah', 'Perbelanjaan', 700],
+    ['Minyak motor', 'Perbelanjaan', 50],
+    ['Belanja harian anak', 'Perbelanjaan', 200],
+    ['Simpanan anak (bank 100 + akaun lain 200)', 'Simpanan', 300],
+    ['Kolam simpanan ASB (waterfall)', 'Simpanan', '=Tetapan!C6']
+  ]);
+  dvList_(sh, 'B2:B200', ['Pendapatan', 'Perbelanjaan', 'Simpanan']);
+  sh.getRange('F1:G1').setValues([['Ringkasan bulanan', 'RM']]); head_(sh, 'F1:G1', BIRU);
+  bajetRingkasan_(sh);
+  sh.getRange('C2:C200').setNumberFormat('#,##0.00'); sh.getRange('G2:G5').setNumberFormat('#,##0.00');
+  sh.setColumnWidth(1, 300); sh.setColumnWidth(2, 120); sh.setColumnWidth(3, 150); sh.setColumnWidth(6, 160); sh.setColumnWidth(7, 280);
+
+  // Tabung (waterfall; kolam = jumlah Rekod jenis ikut Tetapan JENIS_KOLAM)
+  sh = mk_(ss, NS.TABUNG, ['#', 'Tabung (ikut keutamaan)', 'Sasaran (RM)', 'Terkumpul (RM)', 'Baki (RM)', '%', 'Nota'], HIJAU);
+  seed_(sh, [
+    [1, 'Roadtax, Insurans & Lesen (sebelum 8 Mac 2027)', 252, '', '', '', ''],
+    [2, 'Diploma (bayaran sekali gus)', 3600, '', '', '', 'Sijil ditahan sehingga bayaran penuh'],
+    [3, 'Dana Kenderaan (servis & kecemasan)', 9748, '', '', '', 'RM10,000 tolak RM252 roadtax'],
+    [4, 'Travel / hari jadi', 3000, '', '', '', ''],
+    [5, 'Beauty & Hygiene', 1000, '', '', '', ''],
+    [6, 'Kesihatan', 2000, '', '', '', ''],
+    [7, 'Coursera Google Data Analytics', '', '', '', '', 'Isi sasaran (RM124.99/bulan)'],
+    [8, 'Trade-in motor', 4300, '', '', '', ''],
+    [9, 'Braces', '', '', '', '', 'Isi sasaran'],
+    [10, 'Gajet', '', '', '', '', 'Isi sasaran'],
+    [11, 'LG PuriCare 360 Alpha Pet Double (tunai)', 4600, '', '', '', ''],
+    [12, 'Deposit kereta', '', '', '', '', 'Isi sasaran']
+  ]);
+  for (let r = 2; r <= 30; r++) {
+    sh.getRange(r, 4).setFormula('=IF(B' + r + '="","",MIN(N(C' + r + '),MAX(0,SUMIFS(Rekod!$E:$E,Rekod!$C:$C,Tetapan!$C$8)-SUM(D$1:D' + (r - 1) + '))))');
+    sh.getRange(r, 5).setFormula('=IF(B' + r + '="","",N(C' + r + ')-D' + r + ')');
+    sh.getRange(r, 6).setFormula('=IF(N(C' + r + ')=0,"",D' + r + '/C' + r + ')');
+  }
+  sh.getRange('C2:E30').setNumberFormat('#,##0.00'); sh.getRange('F2:F30').setNumberFormat('0%');
+  sh.setColumnWidth(2, 330); sh.setColumnWidth(7, 260);
+
+  // Hutang
+  sh = mk_(ss, NS.HUTANG, ['Hutang', 'Baki semasa (RM)', 'Bayaran bulanan (RM)', 'Nota'], '#8a2b2b');
+  seed_(sh, [
+    ['PTPTN', 10977.52, 126, 'Baki Okt 2026 — kemas kini'],
+    ['Diploma (Enforcement Management)', 3600, 0, 'Bayaran sekali gus'],
+    ['Motor AEON (Yamaha Ego Gear)', 0, 0, 'Selesai 25 Okt 2026']
+  ]);
+  sh.getRange('B2:C50').setNumberFormat('#,##0.00'); sh.setColumnWidth(1, 260); sh.setColumnWidth(4, 260);
+
+  // Kemas Rumah (senarai "Mental Cleaning": harian / mingguan / bulanan, tick di Sheets)
+  sh = mk_(ss, NS.KEMAS, ['Kekerapan', 'Kawasan', 'Tugas', 'Siap', 'Siap terakhir'], '#6b4e9b');
+  if (sh.getLastRow() === 1) {
+    const rows = [];
+    Object.keys(KEMAS).forEach(function (kek) {
+      Object.keys(KEMAS[kek]).forEach(function (kws) {
+        KEMAS[kek][kws].forEach(function (t) { rows.push([kek, kws, t, false, '']); });
+      });
+    });
+    sh.getRange(2, 1, rows.length, 5).setValues(rows);
+    sh.getRange(2, 4, rows.length, 1).insertCheckboxes();
+    sh.getRange(2, 5, rows.length, 1).setNumberFormat('d mmm yyyy hh:mm');
+    sh.getRange(rows.length + 2, 4, 60, 1).insertCheckboxes();
+  }
+  sh.getRange('G1:H1').setValues([['Kemajuan', 'Siap / Jumlah']]); head_(sh, 'G1:H1', '#6b4e9b');
+  ['Harian', 'Mingguan', 'Bulanan'].forEach(function (k, i) {
+    sh.getRange(2 + i, 7).setValue(k);
+    sh.getRange(2 + i, 8).setFormula('=COUNTIFS($A:$A,"' + k + '",$D:$D,TRUE)&" / "&COUNTIF($A:$A,"' + k + '")');
+  });
+  sh.getRange('G6').setValue('Harian reset setiap hari 12:00 tengah malam, mingguan setiap Ahad, bulanan pada 1hb. Guna penapis di lajur Kekerapan untuk lihat satu senarai sahaja.').setWrap(true);
+  sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$D2=TRUE').setBackground('#e6f4ea').setFontColor('#6b7a6f').setRanges([sh.getRange('A2:E200')]).build()]);
+  if (!sh.getFilter()) sh.getRange('A1:E200').createFilter();
+  sh.setColumnWidth(1, 90); sh.setColumnWidth(2, 110); sh.setColumnWidth(3, 320); sh.setColumnWidth(4, 60); sh.setColumnWidth(5, 150);
+  sh.setColumnWidth(7, 100); sh.setColumnWidth(8, 120);
+
+  // Mula
+  sh = ss.getSheetByName(NS.MULA) || ss.insertSheet(NS.MULA, 0);
+  sh.clear();
+  sh.getRange('A1:A13').setValues([
+    ['SISTEM 3-DALAM-1 — satu web app Google (halaman awam + halaman pemilik), semua rekod dalam Google Sheet ini'],
+    ['BUKU WANG SAKU: Rekod → Buku Minggu → Mingguan → Tahunan → Pengiraan · Akaun (semak baki bank/TNG/tunai)'],
+    ['PERIBADI & KEWANGAN: Bajet · Tabung (waterfall) · Hutang · Tugasan (Sumber = Sendiri) · Kemas Rumah'],
+    ['KORPORAT = tugasan kerja yang orang lain bagi (Tugasan, Skop = Korporat). Pelan perniagaan TIDAK dimasukkan di sini — rujuk sahaja.'],
+    ['TUGASAN & REKOD KERJA: Tugasan (orang lain + sendiri) · Pencapaian'],
+    [''],
+    ['Halaman AWAM (orang hantar tugasan): pautan web app (/exec). Halaman PEMILIK: pautan yang sama + ?p=pemilik, masuk dengan PIN di tab Tetapan (baris PIN).'],
+    ['Di telefon: buka halaman pemilik → menu Chrome → Add to Home screen. Tambah tugasan, perbelanjaan, tick Kemas Rumah terus dari situ.'],
+    ['Jenis rekod: Pendapatan (A) · Perbelanjaan (B, tanda Keperluan/Kehendak) · Simpanan · Pelaburan · Tabung (kolam waterfall RM600; tukar di Tetapan baris 8) · Pindah (antara akaun, cth keluar ATM).'],
+    ['Akaun: bank, TNG, tunai, ASB, TH, SSPN (saya & anak) — tab Akaun. Simpan ke ASB/TH/SSPN: isi "Ke akaun" supaya bakinya naik; ia muncul dalam web app selepas muat semula.'],
+    ['Tugasan siap: tekan Siap dalam web app atau tukar Status di tab Tugasan (emel pemberi tugasan dihantar & Google Tasks ditanda siap).'],
+    ['Deadline tugasan masuk Google Calendar (peringatan 60 & 10 minit) dan Google Tasks. Jadual harian: kalendar "Jadual Harian" (daripada Keep Life Schedule).'],
+    ['Tetapan: gaji, potongan, kolam simpanan, PIN — semak anggaran potongan dengan slip gaji.']
+  ]);
+  sh.getRange('A1').setFontSize(18).setFontWeight('bold');
+  sh.setColumnWidth(1, 900); sh.setColumnWidth(2, 480);
+
+  jadualSheet_(ss);
+  refleksiSheet_(ss);
+
+  ['Sheet1', 'Helaian1'].forEach(function (n) {
+    const x = ss.getSheetByName(n);
+    if (x && x.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(x);
+  });
+  info_('Setup siap. Seterusnya jalankan fungsi pasangSemua.');
+}
+
+/* ---------------- Pemilik: PIN + API halaman pemilik ---------------- */
+function akaunList_() {
+  const v = data_(NS.AKAUN).map(function (r) { return String(r[0]).trim(); }).filter(String);
+  return v.length ? v : ['Bank (utama)'];
+}
+function appendTo_(name, row) { SS_().getSheetByName(name).appendRow(row); }
+
+function salt_() {
+  let s = P_().getProperty('SALT');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); P_().setProperty('SALT', s); }
+  return s;
+}
+function sign_(m) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(m, salt_() + String(cfg_('PIN'))));
+}
+function auth_(tok) {
+  const p = String(tok || '').split('.');
+  if (p.length !== 2 || !(Number(p[0]) > Date.now()) || sign_(p[0]) !== p[1]) throw new Error('Sesi tamat — log masuk semula');
+}
+function ownerLogin(pin) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const n = Number(cache.get('pinfail') || 0);
+    if (n >= 5) return { ok: false, msg: 'Terlalu banyak cubaan. Cuba lagi 10 minit.' };
+    const betul = String(cfg_('PIN')).trim();
+    if (!betul || String(pin || '').trim() !== betul) {
+      cache.put('pinfail', String(n + 1), 600);
+      return { ok: false, msg: 'PIN salah.' };
+    }
+    cache.remove('pinfail');
+    const exp = String(Date.now() + 30 * 86400000);
+    return { ok: true, tok: exp + '.' + sign_(exp) };
+  } catch (e) { return { ok: false, msg: 'Ralat: ' + e.message }; }
+}
+
+function ownerLoad(tok) {
+  auth_(tok);
+  const now = new Date();
+  const tasks = data_(NS.TUGAS).filter(function (r) { return r[0] && r[11] !== 'Siap'; }).map(function (r) {
+    const has = r[10] instanceof Date;
+    return {
+      id: r[0], skop: r[2], sumber: r[3], pemberi: r[4], tajuk: r[6], butiran: r[7], pautan: r[8], kep: r[9],
+      dl: has ? fmt_(r[10], 'EEE d MMM, HH:mm') : '', ts: has ? r[10].getTime() : 9e15,
+      lewat: has && r[10] < now, status: r[11]
+    };
+  }).sort(function (a, b) { return a.ts - b.ts; });
+  const wins = data_(NS.WINS).slice(-6).reverse().map(function (r) {
+    return { t: r[0] instanceof Date ? fmt_(r[0], 'd MMM') : '', kat: r[1], apa: r[2], hasil: r[3] };
+  });
+
+  const bKey = fmt_(now, 'yyyy-MM');
+  const B = { A: 0, B: 0, kep: 0, keh: 0, sim: 0, pel: 0, tab: 0 };
+  const semua = data_(NS.REKOD).filter(function (r) { return r[0] instanceof Date; });
+  semua.forEach(function (r) {
+    if (fmt_(r[0], 'yyyy-MM') !== bKey) return;
+    const v = Number(r[4]) || 0;
+    if (r[2] === 'Pendapatan') B.A += v;
+    else if (r[2] === 'Perbelanjaan') { B.B += v; if (r[5] === 'Keperluan') B.kep += v; else if (r[5] === 'Kehendak') B.keh += v; }
+    else if (r[2] === 'Simpanan') B.sim += v;
+    else if (r[2] === 'Pelaburan') B.pel += v;
+    else if (r[2] === 'Tabung') B.tab += v;
+  });
+  const recent = semua.slice(-8).reverse().map(function (r) {
+    return { t: fmt_(r[0], 'd MMM'), j: r[2], a: r[1], b: r[3], v: Number(r[4]) || 0 };
+  });
+  const akaun = data_(NS.AKAUN).filter(function (r) { return r[0]; }).map(function (r) { return { n: r[0], baki: Number(r[2]) || 0 }; });
+  const tabung = data_(NS.TABUNG).filter(function (r) { return r[1]; }).map(function (r) { return { n: r[1], t: Number(r[2]) || 0, d: Number(r[3]) || 0 }; });
+  const bj = SS_().getSheetByName(NS.BAJET).getRange('G2:G6').getValues();
+  const kemas = data_(NS.KEMAS).map(function (r, i) {
+    return { row: i + 2, kek: r[0], kws: r[1], t: r[2], done: r[3] === true };
+  }).filter(function (k) { return k.kek && k.t; });
+  return {
+    tasks: tasks, wins: wins, bulan: fmt_(now, 'MMMM yyyy'), B: B, recent: recent, akaun: akaun, tabung: tabung,
+    budget: { masuk: bj[0][0], keluar: bj[1][0], simpan: bj[2][0], baki: bj[3][0], status: bj[4][0] },
+    kemas: kemas, jenis: JENIS_REKOD, akaunNames: akaunList_(),
+    jadual: jadual_().map(function (b) { return { m: b[0], t: b[1], k: b[2] }; }),
+    refleksi: refleksi_()
+  };
+}
+
+// Tandakan siap: masa, emel pemberi (jika orang lain), tutup Google Task
+function tandaSiap_(sh, r) {
+  sh.getRange(r, 14).setValue(new Date());
+  const row = sh.getRange(r, 1, 1, 15).getValues()[0];
+  if (row[3] === 'Orang lain' && row[5]) {
+    try { MailApp.sendEmail(row[5], 'Tugasan siap: ' + row[6], 'Salam ' + row[4] + ',\n\nTugasan "' + row[6] + '" telah siap.' + (row[12] ? '\n\nMaklum balas: ' + row[12] : '')); } catch (x) { }
+  }
+  const ref = String(row[14] || '');
+  if (ref.indexOf('|') > 0) {
+    const p = ref.split('|');
+    try { Tasks.Tasks.patch({ status: 'completed' }, p[0], p[1]); } catch (x) { }
+  }
+}
+
+function ownerStatus(tok, id, status) {
+  auth_(tok);
+  if (['Baru', 'Sedang dibuat', 'Siap'].indexOf(status) < 0) throw new Error('Status tidak sah');
+  const sh = SS_().getSheetByName(NS.TUGAS);
+  const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+  for (let i = 1; i < ids.length; i++) {
+    if (ids[i][0] === id) {
+      sh.getRange(i + 1, 12).setValue(status);
+      if (status === 'Siap') tandaSiap_(sh, i + 1); else sh.getRange(i + 1, 14).clearContent();
+      return true;
+    }
+  }
+  throw new Error('Tugasan tidak dijumpai');
+}
+
+function ownerKemas(tok, row, done) {
+  auth_(tok);
+  const sh = SS_().getSheetByName(NS.KEMAS);
+  row = Number(row);
+  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('Baris tidak sah');
+  sh.getRange(row, 4).setValue(done === true);
+  if (done === true) sh.getRange(row, 5).setValue(new Date()); else sh.getRange(row, 5).clearContent();
+  return true;
+}
+
+function ownerAdd(tok, kind, p) {
+  auth_(tok);
+  const now = new Date();
+  const txt = function (x) { return String(x || '').trim(); };
+  if (kind === 'tugas') {
+    const tajuk = txt(p.tajuk);
+    if (!tajuk) throw new Error('Tajuk wajib');
+    const dl = p.dl ? (parseDT_(p.dl) || '') : '';
+    const skop = p.skop === 'Korporat' ? 'Korporat' : 'Peribadi';
+    const butiran = txt(p.butiran), pautan = txt(p.pautan);
+    const ref = pushExtras_(tajuk, butiran + (pautan ? '\nPautan: ' + pautan : ''), dl);
+    appendTo_(NS.TUGAS, [newId_(), now, skop, 'Sendiri', 'Saya', '', tajuk, butiran, pautan,
+      ['Tinggi', 'Sederhana', 'Rendah'].indexOf(p.keutamaan) >= 0 ? p.keutamaan : 'Sederhana', dl, 'Baru', '', '', ref]);
+  } else if (kind === 'duit') {
+    const jenis = txt(p.jenis), amt = Number(p.jumlah), akaun = txt(p.akaun), ke = txt(p.ke);
+    if (JENIS_REKOD.indexOf(jenis) < 0) throw new Error('Jenis tidak sah');
+    if (!(amt > 0)) throw new Error('Jumlah tidak sah');
+    if (!akaun) throw new Error('Pilih akaun');
+    const guna = ['Pindah', 'Simpanan', 'Pelaburan', 'Tabung'].indexOf(jenis) >= 0;
+    if (jenis === 'Pindah' && !ke) throw new Error('Pilih "Ke akaun"');
+    if (guna && ke && ke === akaun) throw new Error('"Ke akaun" mesti berbeza daripada Akaun');
+    if (!txt(p.butir)) throw new Error('Isi sumber / butiran');
+    appendTo_(NS.REKOD, [parseDate_(p.tarikh) || now, akaun, jenis, txt(p.butir), amt,
+      jenis === 'Perbelanjaan' ? txt(p.kk) : '', '', guna ? ke : '']);
+  } else if (kind === 'win') {
+    if (!txt(p.apa)) throw new Error('Isi apa yang dibuat');
+    appendTo_(NS.WINS, [now, txt(p.kat), txt(p.apa), txt(p.hasil), txt(p.bukti)]);
+  } else throw new Error('Jenis tidak dikenali');
+  return true;
+}
+
+/* ---------------- Jadual harian (tab Jadual + web app) ---------------- */
+function hhmm_(v) {
+  if (v instanceof Date) return fmt_(v, 'HH:mm');
+  const m = String(v == null ? '' : v).trim().match(/^(\d{1,2}):(\d{2})/);
+  return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+// Baca jadual daripada tab "Jadual"; jika kosong guna BLOCKS (Life Schedule asal)
+function jadual_() {
+  const sh = SS_().getSheetByName(NS.JADUAL);
+  if (sh && sh.getLastRow() > 1) {
+    const out = sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().map(function (r) {
+      return [hhmm_(r[0]), hhmm_(r[1]), String(r[2] || '').split(/\s*[·\n]\s*/).map(function (x) { return x.trim(); }).filter(String)];
+    }).filter(function (b) { return b[0] && b[1] && b[2].length; });
+    if (out.length) return out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  }
+  return BLOCKS;
+}
+function jadualSheet_(ss) {
+  let sh = ss.getSheetByName(NS.JADUAL);
+  if (sh) return sh;
+  sh = ss.insertSheet(NS.JADUAL);
+  sh.getRange(1, 1, 1, 4).setValues([['Mula', 'Tamat', 'Aktiviti (pisahkan dengan · )', 'Nota']])
+    .setFontWeight('bold').setBackground('#1f7a8c').setFontColor('#ffffff');
+  sh.setFrozenRows(1);
+  sh.getRange('A2:B60').setNumberFormat('@');
+  sh.getRange(2, 1, BLOCKS.length, 4).setValues(BLOCKS.map(function (b) { return [b[0], b[1], b[2].join(' · '), '']; }));
+  sh.setColumnWidth(1, 70); sh.setColumnWidth(2, 70); sh.setColumnWidth(3, 480); sh.setColumnWidth(4, 240);
+  sh.getRange('F1').setValue('Jadual harian (salinan Keep "Life Schedule"). Ubah masa/aktiviti di sini — web app pemilik tab Jadual ikut baris ini. Hanya peringatan, tiada tick. Format masa: 05:00 (24 jam).').setWrap(true);
+  sh.setColumnWidth(6, 360);
+  return sh;
+}
+// Untuk Sheet sedia ada: tambah tab Jadual (tak ubah apa-apa lain)
+function tambahJadual() {
+  const ada = SS_().getSheetByName(NS.JADUAL);
+  jadualSheet_(SS_());
+  info_(ada ? 'Tab Jadual sudah ada.' : 'Tab Jadual ditambah. Muat semula web app pemilik → tab Jadual.');
+}
+
+/* ---------------- Refleksi diri (tab Refleksi + web app) ---------------- */
+const REFLEKSI_WARNA = { 'Gaya & Aura': '#fde8ef', 'Kerja & Karier': '#e6f0fb', 'Minda Tenang': '#e9f6ec' };
+function refleksi_() {
+  const sh = SS_().getSheetByName(NS.REFLEK);
+  if (sh && sh.getLastRow() > 1) {
+    const out = sh.getRange(2, 1, sh.getLastRow() - 1, 8).getValues().map(function (r) {
+      return { c: String(r[0]).trim(), e: String(r[2]), t: String(r[3]).trim(), m: String(r[4]), i: String(r[5]), r: String(r[6]), n: String(r[7]) };
+    }).filter(function (x) { return x.c && x.t; });
+    if (out.length) return out;
+  }
+  return REFLEKSI.map(function (a) { return { c: a[0], e: a[1], t: a[2], m: a[3], i: a[4], r: a[5], n: a[6] }; });
+}
+function refleksiSheet_(ss) {
+  let sh = ss.getSheetByName(NS.REFLEK);
+  if (sh) return sh;
+  sh = ss.insertSheet(NS.REFLEK);
+  sh.getRange(1, 1, 1, 8).setValues([['Koleksi', 'No.', 'Emoji', 'Peringatan', 'Mesej asal', 'Pandangan Islam', 'Rujukan (ayat / hadis)', 'Catatan seimbang']])
+    .setFontWeight('bold').setBackground('#c2577a').setFontColor('#ffffff').setWrap(true);
+  sh.setFrozenRows(1);
+  const cnt = {};
+  const rows = REFLEKSI.map(function (a) { cnt[a[0]] = (cnt[a[0]] || 0) + 1; return [a[0], cnt[a[0]], a[1], a[2], a[3], a[4], a[5], a[6]]; });
+  sh.getRange(2, 1, rows.length, 8).setValues(rows).setWrap(true).setVerticalAlignment('top');
+  rows.forEach(function (r, i) { sh.getRange(i + 2, 1, 1, 8).setBackground(REFLEKSI_WARNA[r[0]] || '#ffffff'); });
+  [120, 40, 50, 230, 260, 420, 230, 320].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  sh.getRange('J1').setValue('Tab Refleksi: nota diri daripada 3 gambar (Mesmerizing words, Zunorain Yusof, slowdownvisual). Boleh tambah/ubah baris — web app tab Refleksi ikut sheet ini. Rujukan dihimpun daripada ayat/hadis yang terkenal; semak dengan ustaz dan sumber asal (mazhab Syafi’e).').setWrap(true);
+  sh.setColumnWidth(10, 380);
+  return sh;
+}
+// Untuk Sheet sedia ada: tambah tab Refleksi (tak ubah apa-apa lain)
+function tambahRefleksi() {
+  const ada = SS_().getSheetByName(NS.REFLEK);
+  refleksiSheet_(SS_());
+  info_(ada ? 'Tab Refleksi sudah ada.' : 'Tab Refleksi ditambah. Muat semula web app pemilik → tab Refleksi.');
+}
+
+/* ---------------- Jadual harian -> Google Calendar ---------------- */
+function pasangJadual() {
+  if (CalendarApp.getCalendarsByName(CAL_NAME).length) {
+    info_('Kalendar "' + CAL_NAME + '" sudah ada — dilangkau. Padam kalendar itu dahulu jika mahu jana semula.');
+    return;
+  }
+  const cal = CalendarApp.createCalendar(CAL_NAME, { timeZone: TZ, summary: 'Jadual harian (daripada Keep: Life Schedule)' });
+  try { cal.setSelected(true); cal.setHidden(false); } catch (e) { }
+  const today = fmt_(new Date(), 'yyyy-MM-dd');
+  jadual_().forEach(function (b) {
+    const ser = cal.createEventSeries(b[2].join(' · '), dtParse_(today, b[0]), dtParse_(today, b[1]),
+      CalendarApp.newRecurrence().addDailyRule(), { description: b[2].map(function (x) { return '☐ ' + x; }).join('\n') });
+    try { ser.removeAllReminders(); ser.addPopupReminder(5); } catch (e) { }
+  });
+}
+
+/* ---------------- Slot deadline ---------------- */
+function slotsFor_(dateStr) {
+  const d = dtParse_(dateStr, '00:00');
+  const wd = Number(fmt_(d, 'u')) % 7; // Ahad=0, Isnin=1 ... Sabtu=6
+  const endMin = wd === 0 ? 14 * 60 : (wd === 1 ? 16 * 60 : 17 * 60);
+  const out = [];
+  for (let m = 10 * 60; m <= endMin; m += SLOT_MIN) {
+    if (wd === 5 && m >= 12 * 60 + 45 && m <= 14 * 60 + 45) continue; // Jumaat
+    out.push(('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2));
+  }
+  return out;
+}
+function takenSlots_() {
+  const set = {};
+  data_(NS.TUGAS).forEach(function (r) {
+    if (r[10] instanceof Date && r[11] !== 'Siap') set[fmt_(r[10], 'yyyy-MM-dd HH:mm')] = true;
+  });
+  return set;
+}
+function getSlots(dateStr) {
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return { ok: false, msg: 'Tarikh tidak sah' };
+    const today = fmt_(new Date(), 'yyyy-MM-dd');
+    if (dateStr < today) return { ok: false, msg: 'Tarikh sudah lepas' };
+    const had = Number(cfg_('HAD_HARI')) || 60;
+    const limit = fmt_(new Date(Date.now() + had * 86400000), 'yyyy-MM-dd');
+    if (dateStr > limit) return { ok: false, msg: 'Terlalu jauh (maksimum ' + had + ' hari)' };
+    const taken = takenSlots_();
+    const nowStr = fmt_(new Date(), 'HH:mm');
+    const slots = slotsFor_(dateStr).filter(function (t) {
+      return !taken[dateStr + ' ' + t] && !(dateStr === today && t <= nowStr);
+    });
+    if (!slots.length) return { ok: false, msg: 'Tiada slot kosong pada hari ini. Pilih tarikh lain.' };
+    return { ok: true, slots: slots };
+  } catch (e) { return { ok: false, msg: 'Ralat: ' + e.message }; }
+}
+
+/* ---------------- Tugasan ---------------- */
+function newId_() { return 'T' + fmt_(new Date(), 'yyMMdd-HHmmss') + Math.floor(Math.random() * 90 + 10); }
+
+// Calendar (jika ada deadline) + Google Tasks. Pulang rujukan "listId|taskId" atau ''.
+function pushExtras_(tajuk, desc, start) {
+  if (start instanceof Date) {
+    try {
+      const ev = CalendarApp.getDefaultCalendar().createEvent('📌 ' + tajuk, start, new Date(start.getTime() + SLOT_MIN * 60000), { description: desc });
+      ev.removeAllReminders(); ev.addPopupReminder(60); ev.addPopupReminder(10);
+    } catch (e) { }
+  }
+  try {
+    const lists = Tasks.Tasklists.list();
+    const res = { title: tajuk, notes: desc };
+    if (start instanceof Date) res.due = start.toISOString();
+    const t = Tasks.Tasks.insert(res, lists.items[0].id);
+    return lists.items[0].id + '|' + t.id;
+  } catch (e) { return ''; }
+}
+
+function submitPublic(p) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    if (p.web) return { ok: false, msg: 'Ditolak' }; // honeypot
+    const cache = CacheService.getScriptCache();
+    const hr = 'rate' + fmt_(new Date(), 'yyyyMMddHH');
+    const n = Number(cache.get(hr) || 0);
+    if (n >= 30) return { ok: false, msg: 'Terlalu banyak penghantaran. Cuba sejam lagi.' };
+
+    const nama = String(p.nama || '').trim(), tajuk = String(p.tajuk || '').trim(), butiran = String(p.butiran || '').trim();
+    const emel = String(p.emel || '').trim(), pautan = String(p.pautan || '').trim();
+    if (!nama || !tajuk || !butiran) return { ok: false, msg: 'Nama, tajuk dan butiran wajib diisi.' };
+    if (tajuk.length > 150 || butiran.length > 3000) return { ok: false, msg: 'Teks terlalu panjang.' };
+    if (emel && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emel)) return { ok: false, msg: 'Emel tidak sah.' };
+    if (pautan && !/^https?:\/\//i.test(pautan)) return { ok: false, msg: 'Pautan mesti bermula dengan http:// atau https://' };
+
+    let dl = '';
+    if (p.ada === 'ya') {
+      if (!p.tarikh || !p.masa) return { ok: false, msg: 'Pilih tarikh dan waktu deadline.' };
+      const g = getSlots(p.tarikh);
+      if (!g.ok || g.slots.indexOf(p.masa) < 0) return { ok: false, msg: 'Slot itu tidak sah atau sudah diambil. Pilih slot lain.' };
+      dl = dtParse_(p.tarikh, p.masa);
+    }
+    const id = newId_();
+    const pri = ['Tinggi', 'Sederhana', 'Rendah'].indexOf(p.keutamaan) >= 0 ? p.keutamaan : 'Sederhana';
+    const desc = 'Daripada: ' + nama + (emel ? ' (' + emel + ')' : '') + '\n' + butiran + (pautan ? '\nPautan: ' + pautan : '');
+    const ref = pushExtras_(tajuk, desc, dl);
+    SS_().getSheetByName(NS.TUGAS).appendRow([id, new Date(), 'Korporat', 'Orang lain', nama, emel, tajuk, butiran, pautan, pri, dl, 'Baru', '', '', ref]);
+    cache.put(hr, String(n + 1), 3600);
+
+    const dlTeks = dl ? fmt_(dl, 'EEE d MMM yyyy, HH:mm') : 'Tiada tarikh akhir';
+    try {
+      MailApp.sendEmail(cfg_('EMEL'), '[Tugasan baru] ' + tajuk,
+        'Daripada: ' + nama + '\nKeutamaan: ' + pri + '\nDeadline: ' + dlTeks + '\n\n' + butiran + (pautan ? '\n\nPautan: ' + pautan : '') + '\n\nID: ' + id);
+      if (emel) MailApp.sendEmail(emel, 'Tugasan diterima: ' + tajuk,
+        'Salam ' + nama + ',\n\nTugasan anda telah diterima.\nID: ' + id + '\nDeadline: ' + dlTeks + '\n\nTerima kasih.');
+    } catch (e) { }
+    return { ok: true, id: id, dl: dlTeks };
+  } catch (e) {
+    return { ok: false, msg: 'Ralat: ' + e.message };
+  } finally { try { lock.releaseLock(); } catch (x) { } }
+}
+
+// Pencetus onEdit: tukar Status di tab Tugasan -> tanda siap, emel pemberi, tutup Google Task
+function ketikaUbah(e) {
+  try {
+    const sh = e.range.getSheet();
+    if (sh.getName() === NS.KEMAS) {
+      if (e.range.getColumn() === 4 && e.range.getRow() >= 2) {
+        if (e.range.getValue() === true) sh.getRange(e.range.getRow(), 5).setValue(new Date());
+        else sh.getRange(e.range.getRow(), 5).clearContent();
+      }
+      return;
+    }
+    if (sh.getName() !== NS.TUGAS || e.range.getColumn() !== 12 || e.range.getRow() < 2) return;
+    const r = e.range.getRow(), v = e.range.getValue();
+    if (v === 'Siap') {
+      tandaSiap_(sh, r);
+    } else {
+      sh.getRange(r, 14).clearContent();
+    }
+  } catch (err) { }
+}
+
+/* ---------------- Kemas Rumah: reset tick ikut kekerapan ---------------- */
+function resetKemas_(kek) {
+  const sh = SS_().getSheetByName(NS.KEMAS);
+  if (!sh || sh.getLastRow() < 2) return;
+  const n = sh.getLastRow() - 1;
+  const a = sh.getRange(2, 1, n, 1).getValues(), d = sh.getRange(2, 4, n, 1).getValues();
+  for (let i = 0; i < n; i++) if (a[i][0] === kek) d[i][0] = false;
+  sh.getRange(2, 4, n, 1).setValues(d);
+  const e = sh.getRange(2, 5, n, 1).getValues();
+  for (let i = 0; i < n; i++) if (a[i][0] === kek) e[i][0] = '';
+  sh.getRange(2, 5, n, 1).setValues(e);
+}
+function resetKemasHarian() { resetKemas_('Harian'); }
+function resetKemasMingguan() { resetKemas_('Mingguan'); }
+function resetKemasBulanan() { resetKemas_('Bulanan'); }
+
+/* ---------------- Pencetus ---------------- */
+function pasangPencetus() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('peringatanHarian').timeBased().everyDays(1).atHour(8).create();
+  ScriptApp.newTrigger('laporanBulanan').timeBased().onMonthDay(1).atHour(7).create();
+  ScriptApp.newTrigger('ketikaUbah').forSpreadsheet(SS_()).onEdit().create();
+  ScriptApp.newTrigger('resetKemasHarian').timeBased().everyDays(1).atHour(0).create();
+  ScriptApp.newTrigger('resetKemasMingguan').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(1).create();
+  ScriptApp.newTrigger('resetKemasBulanan').timeBased().onMonthDay(1).atHour(1).create();
+}
+
+function pasangSemua() {
+  pasangPencetus();
+  pasangJadual();
+  info_('Siap. Seterusnya: Deploy -> New deployment -> Web app (Execute as: Me, Who has access: Anyone). Halaman awam = pautan /exec; halaman pemilik = pautan yang sama + ?p=pemilik. PIN pemilik ada di tab Tetapan.');
+}
+
+function tunjukPautan() {
+  const url = ScriptApp.getService().getUrl() || '(Deploy sebagai Web app dahulu)';
+  info_('Halaman AWAM (orang lain hantar tugasan):\n' + url + '\n\nHalaman PEMILIK (PIN di tab Tetapan):\n' + url + '?p=pemilik');
+}
+
+function peringatanHarian() {
+  const hujung = new Date(); hujung.setHours(23, 59, 59, 999);
+  const lines = [];
+  data_(NS.TUGAS).forEach(function (r) {
+    if (r[0] && r[11] !== 'Siap' && r[10] instanceof Date && r[10] <= hujung)
+      lines.push('• ' + (r[10] < new Date() ? '[LEWAT] ' : '') + fmt_(r[10], 'EEE d MMM HH:mm') + ' — ' + r[6] + ' (' + r[3] + ')');
+  });
+  if (!lines.length) return;
+  MailApp.sendEmail(cfg_('EMEL'), 'Peringatan harian ' + fmt_(new Date(), 'd MMM'),
+    'TUGASAN HARI INI / LEWAT:\n' + lines.join('\n'));
+}
+
+function laporanBulanan() {
+  const kini = new Date();
+  const mula = new Date(kini.getFullYear(), kini.getMonth() - 1, 1), tamat = new Date(kini.getFullYear(), kini.getMonth(), 1);
+  let siap = 0, baru = 0, wins = 0;
+  data_(NS.TUGAS).forEach(function (r) {
+    if (r[13] instanceof Date && r[13] >= mula && r[13] < tamat) siap++;
+    if (r[1] instanceof Date && r[1] >= mula && r[1] < tamat) baru++;
+  });
+  data_(NS.WINS).forEach(function (r) { if (r[0] instanceof Date && r[0] >= mula && r[0] < tamat) wins++; });
+  const jum = {}; JENIS.forEach(function (j) { jum[j] = 0; });
+  data_(NS.REKOD).forEach(function (r) {
+    if (r[0] instanceof Date && r[0] >= mula && r[0] < tamat && jum[r[2]] !== undefined) jum[r[2]] += Number(r[4]) || 0;
+  });
+  const bulan = fmt_(mula, 'MMMM yyyy');
+  MailApp.sendEmail(cfg_('EMEL'), 'Laporan bulanan — ' + bulan,
+    'BUKU WANG SAKU\nPendapatan A: RM' + jum.Pendapatan.toFixed(2) + '\nPerbelanjaan B: RM' + jum.Perbelanjaan.toFixed(2) +
+    '\nSimpanan A−B: RM' + (jum.Pendapatan - jum.Perbelanjaan).toFixed(2) +
+    '\nDirekod — Simpanan: RM' + jum.Simpanan.toFixed(2) + ' · Pelaburan: RM' + jum.Pelaburan.toFixed(2) + ' · Tabung: RM' + jum.Tabung.toFixed(2) +
+    '\n\nTUGASAN KERJA & PERIBADI\nDiterima: ' + baru + '\nSiap: ' + siap + '\nPencapaian direkod: ' + wins);
+  try { DriveApp.getFileById(SS_().getId()).makeCopy('Sandaran ' + fmt_(mula, 'yyyy-MM') + ' — ' + SS_().getName()); } catch (e) { }
+}
+
+/* ---------------- Web app: halaman awam + halaman pemilik ---------------- */
+function doGet(e) {
+  const owner = !!(e && e.parameter && e.parameter.p === 'pemilik');
+  const url = ScriptApp.getService().getUrl() || '';
+  const html = (owner ? OWNER_HTML : PUBLIC_HTML).replace('__CSS__', CSS).split('__URL__').join(url);
+  return HtmlService.createHtmlOutput(html)
+    .setTitle(owner ? 'Sistem Saya' : 'Hantar Tugasan')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+const CSS = `<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6f8;color:#1c2733}
+.wrap{max-width:560px;margin:0 auto;padding:16px 16px 90px}h1{font-size:22px;margin:8px 0 14px}h2{font-size:16px;margin:18px 0 6px}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #c9d2db;border-radius:10px;font-size:16px;background:#fff}
+textarea{min-height:90px}button{padding:12px 16px;border:0;border-radius:10px;font-size:16px;font-weight:600;background:#1f3a5f;color:#fff;cursor:pointer}
+button.sec{background:#e6ebf0;color:#1f3a5f}button.ok{background:#1b6b4a}button:disabled{opacity:.5}
+.card{background:#fff;border-radius:14px;padding:14px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:flex-start}.btns{display:flex;gap:8px;margin-top:10px}.btns button{flex:1;padding:9px;font-size:14px}
+.tag{font-size:11px;background:#e6ebf0;border-radius:99px;padding:3px 8px;white-space:nowrap}.late{color:#b42318;font-weight:700}
+.muted{color:#5d6b7a;font-size:13px}.err{color:#b42318}.good{color:#1b6b4a}.big{font-size:26px;font-weight:700}
+.bar{height:8px;background:#e6ebf0;border-radius:99px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:#1b6b4a}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #d9e0e6;display:flex}
+nav button{flex:1;background:none;color:#5d6b7a;border-radius:0;padding:14px 4px;font-size:12px}nav button.on{color:#1f3a5f;border-top:3px solid #1f3a5f}
+.tb{display:flex;gap:12px;padding:10px 12px;border-left:4px solid #d9e0e6;background:#fff;margin:8px 0;border-radius:8px}.tb.now{border-left-color:#1b6b4a;background:#eef7f1}.tb.next{border-left-color:#a65a12}.tb.past{opacity:.5}.rtoday{background:linear-gradient(135deg,#fde8ef,#e9e4fb);border-radius:14px;padding:14px;margin:12px 0}.rbig{font-size:18px;font-weight:700;margin:6px 0}.rmsg{font-style:italic;color:#5d6b7a;margin:4px 0}.rc{display:flex;gap:12px;padding:12px;border-radius:14px;margin:10px 0}.rc.g{background:#fde8ef}.rc.k{background:#e6f0fb}.rc.m{background:#e9f6ec}.re{font-size:26px;line-height:1.1}.rb{flex:1;min-width:0}.rb summary{cursor:pointer;color:#1f3a5f;margin-top:6px}.rb details div{margin-top:6px}.rn{padding:6px 8px;background:rgba(255,255,255,.65);border-radius:8px;font-size:13px}
+.tt{min-width:46px;font-size:12px;color:#5d6b7a;line-height:1.5}
+.chk{display:flex;gap:10px;align-items:center;padding:8px 0;font-size:15px;border-bottom:1px solid #eef1f4}.chk input{width:22px;height:22px;flex:none}
+.chk.d span{text-decoration:line-through;color:#8a97a5}.pills{display:flex;gap:8px;margin:6px 0}.pills button{flex:1;padding:9px;font-size:14px}
+.hp{position:absolute;left:-9999px}a{color:#1f3a5f}
+</style>`;
+
+const PUBLIC_HTML = `<!doctype html><html><head><meta charset="utf-8">__CSS__</head><body><div class="wrap">
+<h1>Hantar Tugasan</h1>
+<p class="muted">Isi lengkap. Jika perlu pautan (fail/dokumen), sila letak pautan.</p>
+<form id="f" onsubmit="return hantar(event)">
+<label>Nama anda *</label><input id="nama" required>
+<label>Emel (untuk pengesahan, pilihan)</label><input id="emel" type="email">
+<label>Tajuk tugasan *</label><input id="tajuk" required maxlength="150">
+<label>Butiran *</label><textarea id="butiran" required></textarea>
+<label>Pautan (jika perlu)</label><input id="pautan" type="url" placeholder="https://">
+<label>Keutamaan</label><select id="kep"><option>Sederhana</option><option>Tinggi</option><option>Rendah</option></select>
+<label>Tarikh akhir</label>
+<select id="ada" onchange="mod()"><option value="ya">Ada tarikh akhir</option><option value="tidak">Tiada tarikh akhir</option></select>
+<div id="dl"><label>Tarikh</label><input id="tarikh" type="date" onchange="slot()">
+<label>Waktu</label><select id="masa"><option value="">Pilih tarikh dahulu</option></select>
+<div class="muted" id="msgslot"></div></div>
+<input class="hp" id="web" tabindex="-1" autocomplete="off">
+<p><button id="btn">Hantar</button></p><div id="msg"></div></form>
+<p class="muted" style="margin-top:40px"><a href="__URL__?p=pemilik" target="_top">Pemilik</a></p></div>
+<script>
+var $=function(i){return document.getElementById(i)};
+var t=new Date();$('tarikh').min=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
+function mod(){$('dl').style.display=$('ada').value==='ya'?'block':'none'}
+function slot(){var d=$('tarikh').value;if(!d)return;$('masa').innerHTML='<option value="">Memuatkan…</option>';$('msgslot').textContent='';
+google.script.run.withSuccessHandler(function(r){
+ if(!r.ok){$('masa').innerHTML='<option value="">—</option>';$('msgslot').textContent=r.msg;return}
+ $('masa').innerHTML=r.slots.map(function(s){return '<option>'+s+'</option>'}).join('')}).getSlots(d)}
+function hantar(e){e.preventDefault();$('btn').disabled=true;$('msg').innerHTML='';
+var p={nama:$('nama').value,emel:$('emel').value,tajuk:$('tajuk').value,butiran:$('butiran').value,pautan:$('pautan').value,
+keutamaan:$('kep').value,ada:$('ada').value,tarikh:$('tarikh').value,masa:$('masa').value,web:$('web').value};
+google.script.run.withSuccessHandler(function(r){$('btn').disabled=false;
+ if(r.ok){$('f').style.display='none';$('msg').innerHTML='<div class="card good"><b>Tugasan diterima.</b><br>ID: '+r.id+'<br>Deadline: '+r.dl+'</div>'}
+ else{$('msg').innerHTML='<p class="err">'+r.msg+'</p>';if(p.ada==='ya')slot()}})
+ .withFailureHandler(function(x){$('btn').disabled=false;$('msg').innerHTML='<p class="err">'+x.message+'</p>'}).submitPublic(p);return false}
+</script></body></html>`;
+
+const OWNER_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="theme-color" content="#1f3a5f">__CSS__</head><body>
+<div class="wrap" id="app"></div><nav id="nav" style="display:none"></nav>
+<script>
+var K='',D=null,rf='Semua',tab='hari',jenis='tugas',kk='Harian',flash='';
+try{K=localStorage.getItem('tok')||''}catch(e){}
+function $(i){return document.getElementById(i)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function mn(s){var p=String(s).split(':');return Number(p[0])*60+Number(p[1])}
+function rm(n){return 'RM'+Number(n||0).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function keluar(){K='';D=null;try{localStorage.removeItem('tok')}catch(e){}login('')}
+function login(msg){$('nav').style.display='none';
+ $('app').innerHTML='<h1>Pemilik</h1><div class="card"><label>PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off"><p><button data-a="login">Masuk</button></p><div class="err" id="lm">'+esc(msg)+'</div></div><p class="muted"><a href="__URL__" target="_top">← Halaman hantar tugasan</a></p>'}
+function doLogin(){var p=$('pin').value;$('lm').textContent='';
+ google.script.run.withSuccessHandler(function(r){if(r.ok){K=r.tok;try{localStorage.setItem('tok',K)}catch(e){}load()}else{$('lm').textContent=r.msg}})
+ .withFailureHandler(function(e){$('lm').textContent=e.message}).ownerLogin(p)}
+function load(){google.script.run.withSuccessHandler(function(d){D=d;render()})
+ .withFailureHandler(function(e){if(/Sesi/.test(e.message)){keluar();$('lm').textContent='Sesi tamat. Masukkan PIN semula.'}else{$('app').innerHTML='<p class="err">'+esc(e.message)+'</p>'}}).ownerLoad(K)}
+function opts(a,blank){return (blank?'<option value=""></option>':'')+a.map(function(x){return '<option>'+esc(x)+'</option>'}).join('')}
+function fld(n,l,t,extra){var id='f_'+n;
+ if(t==='select')return '<label>'+l+'</label><select id="'+id+'">'+extra+'</select>';
+ if(t==='area')return '<label>'+l+'</label><textarea id="'+id+'"></textarea>';
+ return '<label>'+l+'</label><input id="'+id+'" type="'+(t||'text')+'" '+(extra||'')+'>'}
+function form(){
+ if(jenis==='tugas')return fld('tajuk','Tajuk')+fld('butiran','Butiran','area')+fld('pautan','Pautan')+
+  fld('skop','Skop (Korporat = kerja)','select',opts(['Peribadi','Korporat']))+fld('keutamaan','Keutamaan','select',opts(['Sederhana','Tinggi','Rendah']))+
+  fld('dl','Deadline (pilihan; masuk Kalendar + peringatan)','datetime-local');
+ if(jenis==='duit')return fld('jenis','Jenis','select',opts(D.jenis))+fld('akaun','Akaun','select',opts(D.akaunNames))+
+  fld('ke','Ke akaun (Pindah / simpanan — contoh ASB, TH, SSPN)','select',opts(D.akaunNames,true))+fld('butir','Sumber / Butiran')+
+  fld('jumlah','Jumlah (RM)','number','step="0.01" inputmode="decimal"')+fld('kk','Keperluan / Kehendak (perbelanjaan sahaja)','select',opts(['Keperluan','Kehendak'],true))+
+  fld('tarikh','Tarikh (kosongkan = hari ini)','date');
+ return fld('kat','Kategori','select',opts(['Kerani','Sticker bengkel','Juruwang','Lain-lain']))+fld('apa','Apa yang dibuat')+fld('hasil','Hasil / impak')+fld('bukti','Bukti (pautan)')}
+var FIELDS={tugas:['tajuk','butiran','pautan','skop','keutamaan','dl'],duit:['jenis','akaun','ke','butir','jumlah','kk','tarikh'],win:['kat','apa','hasil','bukti']};
+function simpan(){var p={};FIELDS[jenis].forEach(function(n){p[n]=$('f_'+n).value});$('sbtn').disabled=true;$('smsg').textContent='';
+ google.script.run.withSuccessHandler(function(){flash='Disimpan ✔';load()})
+ .withFailureHandler(function(e){$('sbtn').disabled=false;$('smsg').innerHTML='<span class="err">'+esc(e.message)+'</span>'}).ownerAdd(K,jenis,p)}
+function setS(id,s){google.script.run.withSuccessHandler(load).withFailureHandler(function(e){alert(e.message)}).ownerStatus(K,id,s)}
+function tick(row,done){google.script.run.withFailureHandler(function(e){alert(e.message);load()}).ownerKemas(K,row,done)}
+function render(){
+ $('nav').style.display='flex';
+ $('nav').innerHTML=[['hari','Hari Ini'],['jadual','Jadual'],['refleksi','Refleksi'],['tambah','Tambah'],['kemas','Kemas'],['duit','Duit']].map(function(t){return '<button data-a="tab" data-v="'+t[0]+'" class="'+(tab===t[0]?'on':'')+'">'+t[1]+'</button>'}).join('');
+ var h='';
+ if(tab==='hari'){h='<h1>Tugasan ('+D.tasks.length+')</h1>';
+  if(!D.tasks.length)h+='<div class="card muted">Tiada tugasan aktif. 🎉</div>';
+  D.tasks.forEach(function(t){h+='<div class="card"><div class="row"><b>'+esc(t.tajuk)+'</b><span class="tag">'+esc(t.sumber)+' · '+esc(t.skop)+'</span></div>'+
+   '<div class="muted">'+(t.pemberi&&t.sumber==='Orang lain'?'Daripada '+esc(t.pemberi)+' · ':'')+'Keutamaan '+esc(t.kep)+'</div>'+
+   '<div class="'+(t.lewat?'late':'muted')+'">'+(t.dl?(t.lewat?'LEWAT · ':'Deadline ')+esc(t.dl):'Tiada tarikh akhir')+'</div>'+
+   (t.butiran?'<p>'+esc(t.butiran)+'</p>':'')+(t.pautan?'<a href="'+esc(t.pautan)+'" target="_blank" rel="noopener">Buka pautan</a>':'')+
+   '<div class="btns">'+(t.status==='Baru'?'<button class="sec" data-a="status" data-id="'+esc(t.id)+'" data-s="Sedang dibuat">Sedang dibuat</button>':'<button class="sec" disabled>Sedang dibuat</button>')+
+   '<button class="ok" data-a="status" data-id="'+esc(t.id)+'" data-s="Siap">Siap ✔</button></div></div>'});
+  h+='<h2>Pencapaian terkini</h2>';
+  D.wins.forEach(function(w){h+='<div class="card"><span class="tag">'+esc(w.kat)+' · '+esc(w.t)+'</span><div>'+esc(w.apa)+'</div><div class="muted">'+esc(w.hasil)+'</div></div>'});
+  h+='<p class="muted"><a href="#" data-a="keluar">Keluar</a></p>'}
+ if(tab==='jadual'){var nw=new Date(),nm=nw.getHours()*60+nw.getMinutes(),nx=-1;
+  D.jadual.forEach(function(b,i){if(nx<0&&mn(b.m)>nm)nx=i});
+  h='<h1>Jadual Harian</h1><div class="muted">Peringatan masa sahaja (tiada tick). Ubah di tab Jadual dalam Sheet.</div>';
+  D.jadual.forEach(function(b,i){var st=nm>=mn(b.t)?'past':(nm>=mn(b.m)?'now':(i===nx?'next':''));
+   h+='<div class="tb '+st+'"><div class="tt">'+esc(b.m)+'<br>'+esc(b.t)+'</div><div>'+(st==='now'?'<span class="tag">Sekarang</span>':(st==='next'?'<span class="tag">Seterusnya</span>':''))+
+   b.k.map(function(x){return '<div>'+esc(x)+'</div>'}).join('')+'</div></div>'})}
+ if(tab==='refleksi'){var L=D.refleksi||[],cl={'Gaya & Aura':'g','Kerja & Karier':'k','Minda Tenang':'m'},nm=['Semua'];
+  L.forEach(function(x){if(nm.indexOf(x.c)<0)nm.push(x.c)});
+  var dn=new Date(),dy=Math.floor(Date.UTC(dn.getFullYear(),dn.getMonth(),dn.getDate())/864e5),td=L.length?L[dy%L.length]:null;
+  h='<h1>Refleksi 🌸</h1><div class="muted">Nota dan peringatan diri. Tiada tick, baca bila-bila masa.</div>';
+  if(td)h+='<div class="rtoday"><span class="tag">Peringatan hari ini</span><div class="rbig">'+esc(td.e)+' '+esc(td.t)+'</div><div class="rmsg">“'+esc(td.m)+'”</div><div>🌙 '+esc(td.i)+'</div><div class="muted">📖 '+esc(td.r)+'</div></div>';
+  h+='<div class="pills">'+nm.map(function(n){return '<button data-a="rf" data-v="'+esc(n)+'" class="'+(rf===n?'':'sec')+'">'+esc(n)+'</button>'}).join('')+'</div>';
+  L.filter(function(x){return rf==='Semua'||x.c===rf}).forEach(function(x){
+   h+='<div class="rc '+(cl[x.c]||'g')+'"><div class="re">'+esc(x.e)+'</div><div class="rb"><b>'+esc(x.t)+'</b><div class="rmsg">'+esc(x.m)+'</div><details><summary>🌙 Pandangan Islam</summary><div>'+esc(x.i)+'</div><div class="muted">📖 '+esc(x.r)+'</div>'+(x.n?'<div class="rn">⚖️ '+esc(x.n)+'</div>':'')+'</details></div></div>'});
+  h+='<p class="muted">Rujukan dihimpun daripada ayat dan hadis yang terkenal. Semak dengan ustaz dan sumber asal (mazhab Syafi’e).</p>'}
+ if(tab==='tambah'){h='<h1>Tambah</h1>'+(flash?'<p class="good">'+flash+'</p>':'')+'<label>Jenis</label><select id="jenisSel">'+
+  [['tugas','Tugasan / to-do'],['duit','Perbelanjaan / duit'],['win','Pencapaian kerja']].map(function(o){return '<option value="'+o[0]+'"'+(jenis===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+
+  '</select>'+form()+'<p><button id="sbtn" data-a="save">Simpan</button></p><div id="smsg"></div>';flash=''}
+ if(tab==='kemas'){var items=D.kemas.filter(function(k){return k.kek===kk});var dn=items.filter(function(k){return k.done}).length;
+  h='<h1>Kemas Rumah</h1><div class="pills">'+['Harian','Mingguan','Bulanan'].map(function(k){return '<button data-a="kek" data-v="'+k+'" class="'+(kk===k?'':'sec')+'">'+k+'</button>'}).join('')+'</div>'+
+  '<div class="muted">'+dn+' / '+items.length+' siap</div>';
+  var areas=[];items.forEach(function(k){if(areas.indexOf(k.kws)<0)areas.push(k.kws)});
+  areas.forEach(function(a){h+='<div class="card"><b>'+esc(a)+'</b>'+items.filter(function(k){return k.kws===a}).map(function(k){return '<label class="chk'+(k.done?' d':'')+'"><input type="checkbox" data-a="kemas" data-row="'+k.row+'"'+(k.done?' checked':'')+'><span>'+esc(k.t)+'</span></label>'}).join('')+'</div>'})}
+ if(tab==='duit'){var B=D.B;h='<h1>Duit — '+esc(D.bulan)+'</h1><div class="card"><div class="muted">Simpanan A−B bulan ini</div><div class="big '+(B.A-B.B<0?'late':'good')+'">'+rm(B.A-B.B)+'</div>'+
+  '<div class="muted">Pendapatan A '+rm(B.A)+' · Perbelanjaan B '+rm(B.B)+'</div><div class="muted">Keperluan '+rm(B.kep)+' · Kehendak '+rm(B.keh)+'</div>'+
+  '<div class="muted">Direkod: Simpanan '+rm(B.sim)+' · Pelaburan '+rm(B.pel)+' · Tabung '+rm(B.tab)+'</div></div>';
+  h+='<h2>Baki akaun (dikira)</h2>';D.akaun.forEach(function(a){h+='<div class="card row"><b>'+esc(a.n)+'</b><span>'+rm(a.baki)+'</span></div>'});
+  h+='<h2>Tabung</h2>';D.tabung.forEach(function(t){var p=t.t?Math.min(100,Math.round(t.d/t.t*100)):0;h+='<div class="card"><div class="row"><b>'+esc(t.n)+'</b><span class="muted">'+(t.t?p+'%':'isi sasaran')+'</span></div><div class="muted">'+rm(t.d)+' / '+rm(t.t)+'</div><div class="bar"><i style="width:'+p+'%"></i></div></div>'});
+  h+='<h2>Rekod terkini</h2>';D.recent.forEach(function(r){h+='<div class="card row"><div><b>'+esc(r.b)+'</b><div class="muted">'+esc(r.t)+' · '+esc(r.j)+' · '+esc(r.a)+'</div></div><span>'+rm(r.v)+'</span></div>'})}
+ $('app').innerHTML=h}
+document.addEventListener('click',function(e){var t=e.target.closest?e.target.closest('[data-a]'):null;if(!t)return;var a=t.getAttribute('data-a');
+ if(a==='login')doLogin();
+ else if(a==='tab'){tab=t.getAttribute('data-v');render()}
+ else if(a==='status')setS(t.getAttribute('data-id'),t.getAttribute('data-s'));
+ else if(a==='save')simpan();
+ else if(a==='rf'){rf=t.getAttribute('data-v');render()}
+ else if(a==='kek'){kk=t.getAttribute('data-v');render()}
+ else if(a==='keluar'){e.preventDefault();keluar()}});
+document.addEventListener('change',function(e){var t=e.target;
+ if(t.id==='jenisSel'){jenis=t.value;render()}
+ else if(t.getAttribute&&t.getAttribute('data-a')==='kemas'){var r=Number(t.getAttribute('data-row'));D.kemas.forEach(function(k){if(k.row===r)k.done=t.checked});tick(r,t.checked);
+  var l=t.parentNode;if(l)l.className='chk'+(t.checked?' d':'')}});
+document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='pin')doLogin()});
+if(K)load();else login('');
+</script></body></html>`;

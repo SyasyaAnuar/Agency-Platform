@@ -1,0 +1,289 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function userDocExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function roomDocExists(userId, roomId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/discussionRooms/$(roomId));
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidDivision(div) {
+      return div in [
+        'engineering',
+        'design',
+        'marketing',
+        'product',
+        'project-management',
+        'research',
+        'sales',
+        'finance',
+        'paid-media',
+        'game-development',
+        'gis',
+        'healthcare',
+        'academic',
+        'integrations'
+      ];
+    }
+
+    // Entity Validators
+    function isValidAgencyUser(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'email', 'pinnedAgentIds', 'preferredDivision', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'email', 'pinnedAgentIds', 'preferredDivision', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidString(data.email, 0, 200)
+        && data.pinnedAgentIds is list
+        && data.pinnedAgentIds.size() <= 50
+        && (data.pinnedAgentIds.size() == 0 || (data.pinnedAgentIds[0] is string && data.pinnedAgentIds[0].size() <= 100))
+        && isValidString(data.preferredDivision, 0, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomAgent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'division', 'tagline', 'personality', 'processes',
+          'deliverableTitle', 'deliverablePrompt', 'androidHighlight', 'systemPrompt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'division', 'tagline', 'personality', 'processes',
+          'deliverableTitle', 'deliverablePrompt', 'androidHighlight', 'systemPrompt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidString(data.name, 1, 80)
+        && isValidDivision(data.division)
+        && isValidString(data.tagline, 1, 220)
+        && isValidString(data.personality, 1, 1500)
+        && data.processes is list
+        && data.processes.size() >= 1
+        && data.processes.size() <= 10
+        && data.processes[0] is string
+        && data.processes[0].size() >= 1
+        && data.processes[0].size() <= 300
+        && isValidString(data.deliverableTitle, 1, 100)
+        && isValidString(data.deliverablePrompt, 1, 1000)
+        && isValidString(data.androidHighlight, 0, 220)
+        && isValidString(data.systemPrompt, 1, 6000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgentRun(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'agentId', 'agentName', 'division', 'title', 'prompt', 'output', 'mode', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'agentId', 'agentName', 'division', 'title', 'prompt', 'output', 'mode', 'createdAt'
+        ])
+        && data.ownerId == userId
+        && isValidString(data.agentId, 1, 100)
+        && isValidString(data.agentName, 1, 100)
+        && isValidDivision(data.division)
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.prompt, 1, 4000)
+        && isValidString(data.output, 1, 24000)
+        && data.mode in ['single', 'squad']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDiscussionRoom(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.projectContext, 0, 3000)
+        && data.agentIds is list
+        && data.agentIds.size() >= 1
+        && data.agentIds.size() <= 6
+        && data.agentIds[0] is string
+        && data.agentIds[0].size() >= 1
+        && data.agentIds[0].size() <= 100
+        && data.useWorkspaceContext is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMessage(data, userId, roomId) {
+      return data.keys().hasAll([
+          'ownerId', 'roomId', 'senderType', 'senderId', 'senderName', 'content', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'roomId', 'senderType', 'senderId', 'senderName', 'content', 'createdAt'
+        ])
+        && data.ownerId == userId
+        && data.roomId == roomId
+        && data.senderType in ['user', 'agent']
+        && isValidString(data.senderId, 1, 100)
+        && isValidString(data.senderName, 1, 100)
+        && isValidString(data.content, 1, 20000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBusinessWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'businessName', 'industryId', 'stateJson', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'industryId', 'stateJson', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidString(data.businessName, 1, 120)
+        && isValidString(data.industryId, 1, 60)
+        && isValidString(data.stateJson, 2, 500000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner Workspace Root
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidAgencyUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidAgencyUser(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'pinnedAgentIds', 'preferredDivision', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /customAgents/{agentId} {
+        allow get: if isValidId(userId) && isValidId(agentId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(agentId) && isOwner(userId)
+          && isValidCustomAgent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(agentId) && isOwner(userId)
+          && isValidCustomAgent(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'division', 'tagline', 'personality', 'processes',
+            'deliverableTitle', 'deliverablePrompt', 'androidHighlight',
+            'systemPrompt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(agentId) && isOwner(userId);
+      }
+
+      match /agentRuns/{runId} {
+        allow get: if isValidId(userId) && isValidId(runId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(runId) && isOwner(userId)
+          && isValidAgentRun(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(runId) && isOwner(userId)
+          && isValidAgentRun(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title']);
+        allow delete: if isValidId(userId) && isValidId(runId) && isOwner(userId);
+      }
+
+      match /discussionRooms/{roomId} {
+        allow get: if isValidId(userId) && isValidId(roomId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(roomId) && isOwner(userId)
+          && isValidDiscussionRoom(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(roomId) && isOwner(userId)
+          && isValidDiscussionRoom(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(roomId) && isOwner(userId);
+
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(roomId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(roomId) && isOwner(userId)
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.roomId == roomId;
+          allow create: if isValidId(userId) && isValidId(roomId) && isValidId(messageId) && isOwner(userId)
+            && isValidRoomMessage(incoming(), userId, roomId)
+            && incoming().createdAt == request.time
+            && roomDocExists(userId, roomId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(roomId) && isValidId(messageId) && isOwner(userId);
+        }
+      }
+
+      match /businessWorkspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId)
+          && isValidBusinessWorkspace(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId)
+          && isValidBusinessWorkspace(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'industryId', 'stateJson', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+      }
+    }
+  }
+}

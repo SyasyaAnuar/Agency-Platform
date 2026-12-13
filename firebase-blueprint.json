@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "AgencyUser": {
+      "title": "AgencyUser",
+      "description": "Owner profile, pinned agent IDs, and workspace preferences synced across Android and desktop.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "pinnedAgentIds": { "type": "array", "description": "Up to 50 pinned agent IDs." },
+        "preferredDivision": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "pinnedAgentIds", "preferredDivision", "createdAt", "updatedAt"]
+    },
+    "CustomAgent": {
+      "title": "CustomAgent",
+      "description": "User-authored specialized AI agent persona with processes and deliverables.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "division": {
+          "type": "string",
+          "enum": [
+            "engineering",
+            "design",
+            "marketing",
+            "product",
+            "project-management",
+            "research",
+            "sales",
+            "finance",
+            "paid-media",
+            "game-development",
+            "gis",
+            "healthcare",
+            "academic",
+            "integrations"
+          ]
+        },
+        "tagline": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "personality": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "processes": { "type": "array", "description": "Up to 10 workflow process steps." },
+        "deliverableTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "deliverablePrompt": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "androidHighlight": { "type": "string", "maxLength": 220 },
+        "systemPrompt": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "division",
+        "tagline",
+        "personality",
+        "processes",
+        "deliverableTitle",
+        "deliverablePrompt",
+        "androidHighlight",
+        "systemPrompt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentRun": {
+      "title": "AgentRun",
+      "description": "Saved agent deliverable output or multi-agent squad run.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "agentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "division": {
+          "type": "string",
+          "enum": [
+            "engineering",
+            "design",
+            "marketing",
+            "product",
+            "project-management",
+            "research",
+            "sales",
+            "finance",
+            "paid-media",
+            "game-development",
+            "gis",
+            "healthcare",
+            "academic",
+            "integrations"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "output": { "type": "string", "minLength": 1, "maxLength": 24000 },
+        "mode": { "type": "string", "enum": ["single", "squad"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "agentId", "agentName", "division", "title", "prompt", "output", "mode", "createdAt"]
+    },
+    "DiscussionRoom": {
+      "title": "DiscussionRoom",
+      "description": "Multi-agent project or problem discussion room with invited AI specialists.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "projectContext": { "type": "string", "maxLength": 3000 },
+        "agentIds": { "type": "array", "description": "1 to 6 invited specialist agent IDs." },
+        "useWorkspaceContext": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "projectContext", "agentIds", "useWorkspaceContext", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Message inside a multi-agent discussion room from either the user or a participating AI specialist.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderType": { "type": "string", "enum": ["user", "agent"] },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "roomId", "senderType", "senderId", "senderName", "content", "createdAt"]
+    },
+    "BusinessWorkspace": {
+      "title": "BusinessWorkspace",
+      "description": "Multi-industry Business OS workspace state (POS, inventory, vendors, expiries, payroll, and owner approval queue).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "industryId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "stateJson": { "type": "string", "minLength": 2, "maxLength": 500000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "industryId", "stateJson", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/AgencyUser" },
+      "description": "Authenticated user profile and pinned agents list."
+    },
+    "/users/{userId}/customAgents/{agentId}": {
+      "schema": { "$ref": "#/entities/CustomAgent" },
+      "description": "User-created custom AI agents."
+    },
+    "/users/{userId}/agentRuns/{runId}": {
+      "schema": { "$ref": "#/entities/AgentRun" },
+      "description": "Saved single-agent and squad deliverables."
+    },
+    "/users/{userId}/discussionRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/DiscussionRoom" },
+      "description": "Multi-agent project discussion rooms."
+    },
+    "/users/{userId}/discussionRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Messages posted by the user or AI specialists inside a discussion room."
+    },
+    "/users/{userId}/businessWorkspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/BusinessWorkspace" },
+      "description": "Multi-industry Business Operations OS workspace state synced per owner."
+    }
+  }
+}

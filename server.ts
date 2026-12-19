@@ -306,8 +306,103 @@ interface ChannelsStoreData {
 
 const DATA_DIR = path.resolve(import.meta.dirname, 'data');
 const CHANNELS_STORE_PATH = path.resolve(DATA_DIR, 'channels.json');
-if (!CHANNELS_STORE_PATH.startsWith(DATA_DIR + path.sep)) {
-  throw new Error('Invalid channels store path.');
+const PUBLIC_SITE_STORE_PATH = path.resolve(DATA_DIR, 'public_site.json');
+if (
+  !CHANNELS_STORE_PATH.startsWith(DATA_DIR + path.sep) ||
+  !PUBLIC_SITE_STORE_PATH.startsWith(DATA_DIR + path.sep)
+) {
+  throw new Error('Invalid store path.');
+}
+
+interface StoredPublicSiteConfig {
+  enabled: boolean;
+  siteName: string;
+  tagline: string;
+  locationLabel: string;
+  whatsappPhone: string;
+  telegramHandle: string;
+  operatingHoursText: string;
+  carwashSpotlight: string;
+  workshopSpotlight: string;
+  teegaSpotlight: string;
+}
+
+interface StoredPublicBooking {
+  id: string;
+  bookingNo: string;
+  unitSlug: 'carwash-roadtax' | 'workshop' | 'teega';
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  plateOrRef: string;
+  serviceRequested: string;
+  preferredDateTime: string;
+  notes: string;
+  status: 'pending-owner-approval' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+interface StoredPublicTicketStatus {
+  ticketNo: string;
+  plateOrRef: string;
+  serviceRequested: string;
+  stage: string;
+  updatedAt: string;
+}
+
+interface PublicSiteStoreData {
+  ownerUid: string | null;
+  config: StoredPublicSiteConfig;
+  bookings: StoredPublicBooking[];
+  tickets: StoredPublicTicketStatus[];
+}
+
+const DEFAULT_PUBLIC_SITE_STORE: PublicSiteStoreData = {
+  ownerUid: null,
+  config: {
+    enabled: true,
+    siteName: 'Pusat Servis, Cuci Kereta & Roadtax Sungai Bertih',
+    tagline: 'Tempahan cuci kereta, bengkel 45-titik pemeriksaan, pembaharuan roadtax/Puspakom & rak snek Teega.',
+    locationLabel: 'Sungai Bertih, Klang, Selangor',
+    whatsappPhone: '60123456789',
+    telegramHandle: '',
+    operatingHoursText: 'Setiap hari 10:00 pagi – 10:00 malam (Jumaat rehat solat Jumaat 12:45 – 14:45)',
+    carwashSpotlight: 'Snow Wash + Vacuum · Gambar 4 sisi sebelum mula kerja · Kunci dihantar dalam bakul kaunter · Kad setia cuci percuma.',
+    workshopSpotlight: 'Pemeriksaan Foreman 45-Titik · Sedia semakan Puspakom 21-Titik · Padanan minyak enjin & alat ganti ikut model.',
+    teegaSpotlight: 'Snek Teega House of Snack (Harga Semenanjung RM & Sabah/Sarawak RM SS) · Pertanyaan ejen & konsainan.',
+  },
+  bookings: [],
+  tickets: [],
+};
+
+function readPublicSiteStore(): PublicSiteStoreData {
+  try {
+    if (!fs.existsSync(PUBLIC_SITE_STORE_PATH)) {
+      return structuredClone(DEFAULT_PUBLIC_SITE_STORE);
+    }
+    const parsed = JSON.parse(fs.readFileSync(PUBLIC_SITE_STORE_PATH, 'utf8')) as Partial<PublicSiteStoreData>;
+    return {
+      ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid : null,
+      config: { ...DEFAULT_PUBLIC_SITE_STORE.config, ...(parsed.config || {}) },
+      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+      tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
+    };
+  } catch {
+    return structuredClone(DEFAULT_PUBLIC_SITE_STORE);
+  }
+}
+
+function writePublicSiteStore(store: PublicSiteStoreData): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const safeStore: PublicSiteStoreData = {
+    ownerUid: store.ownerUid,
+    config: store.config,
+    bookings: store.bookings.slice(0, 120),
+    tickets: store.tickets.slice(0, 120),
+  };
+  fs.writeFileSync(PUBLIC_SITE_STORE_PATH, JSON.stringify(safeStore, null, 2), 'utf8');
 }
 
 const DEFAULT_CHANNELS_STORE: ChannelsStoreData = {
@@ -1070,16 +1165,38 @@ async function startServer() {
       const platform = String(req.body?.platform || 'TikTok').slice(0, 60);
       const topic = String(req.body?.topic || '').trim().slice(0, 400);
       const catalogHighlights = String(req.body?.catalogHighlights || '').slice(0, 500);
-      const lang = req.body?.language === 'en' ? 'English' : 'Bahasa Melayu (natural SME marketing tone)';
+      const contactInfo = String(req.body?.contactInfo || '').slice(0, 140);
+      const preferredAspectRaw = String(req.body?.preferredAspect || '').trim();
+      const preferredAspect =
+        preferredAspectRaw === '1:1' ||
+        preferredAspectRaw === '4:5' ||
+        preferredAspectRaw === '16:9' ||
+        preferredAspectRaw === '9:16'
+          ? preferredAspectRaw
+          : platform === 'TikTok'
+          ? '9:16'
+          : platform === 'Instagram'
+          ? '4:5'
+          : '1:1';
+      const lang = req.body?.language === 'en' ? 'English' : 'Bahasa Melayu (natural Malaysian SME marketing tone)';
 
       const ai = getAiClient();
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
-        contents: `Create a high-converting ${platform} social post / broadcast in ${lang} for "${businessName}" (${industrySubtitle}).\nTopic / Promo Focus: ${topic || 'Daily service promotion'}\nFeatured Offerings: ${catalogHighlights || 'Core services'}`,
+        contents: [
+          `Create a complete ${platform} social media marketing kit in ${lang} for "${businessName}" (${industrySubtitle}).`,
+          `Short Description / Promo Focus: ${topic || 'Daily service promotion'}`,
+          `Featured Offerings & Prices: ${catalogHighlights || 'Core services'}`,
+          contactInfo ? `Contact / Booking Info: ${contactInfo}` : '',
+          `Target Poster/Video Aspect Ratio: ${preferredAspect}`,
+          `Return: (1) written post title, caption, hashtags; (2) crisp poster typography & visual spec (badgeText max 24 chars, punchy headline max 42 chars, subheadline max 72 chars, clear priceTag like "RM 18" or "DISKAUN 15%", ctaText max 28 chars, 3 concise benefit bullets, matching color theme and industry motif); (3) 4 dynamic short-video scenes (Hook -> Tawaran -> Harga/Bukti -> CTA, 3 seconds each = 12s reel) plus a natural 12-second voiceoverScript.`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
-            'You are a practical SME Social Media & Marketing Lead. Write engaging, ready-to-post copy with a clear call to action.',
+            'You are a practical SME Social Media Creative Director & Motion Designer. Generate punchy, high-converting poster text, short-video storyboard scenes, voiceover script, and social copy that fit cleanly on mobile posters and 9:16 vertical videos without word overflow.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1087,13 +1204,68 @@ async function startServer() {
               title: { type: Type.STRING },
               caption: { type: Type.STRING },
               hashtags: { type: Type.STRING },
+              voiceoverScript: { type: Type.STRING },
+              posterSpec: {
+                type: Type.OBJECT,
+                properties: {
+                  badgeText: { type: Type.STRING },
+                  headline: { type: Type.STRING },
+                  subheadline: { type: Type.STRING },
+                  priceTag: { type: Type.STRING },
+                  ctaText: { type: Type.STRING },
+                  footerContact: { type: Type.STRING },
+                  bullets: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  theme: {
+                    type: Type.STRING,
+                    enum: ['ocean-blue', 'emerald-fresh', 'sunset-promo', 'midnight-gold', 'crimson-urgent'],
+                  },
+                  motif: {
+                    type: Type.STRING,
+                    enum: ['carwash', 'workshop', 'clinic', 'food', 'promo', 'service'],
+                  },
+                  aspectRatio: {
+                    type: Type.STRING,
+                    enum: ['9:16', '1:1', '4:5', '16:9'],
+                  },
+                },
+                required: [
+                  'badgeText',
+                  'headline',
+                  'subheadline',
+                  'priceTag',
+                  'ctaText',
+                  'footerContact',
+                  'bullets',
+                  'theme',
+                  'motif',
+                  'aspectRatio',
+                ],
+              },
+              videoScenes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    label: { type: Type.STRING },
+                    headline: { type: Type.STRING },
+                    subtext: { type: Type.STRING },
+                    highlightBadge: { type: Type.STRING },
+                    durationSec: { type: Type.NUMBER },
+                  },
+                  required: ['id', 'label', 'headline', 'subtext', 'durationSec'],
+                },
+              },
             },
-            required: ['title', 'caption', 'hashtags'],
+            required: ['title', 'caption', 'hashtags', 'voiceoverScript', 'posterSpec', 'videoScenes'],
           },
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
       res.json(parsed);
     } catch (err) {
       const info = formatGeminiError(err);
@@ -2472,6 +2644,1038 @@ async function startServer() {
     store.threads = store.threads.filter((t) => t.id !== threadId);
     writeChannelsStore(store);
     res.json({ ok: true });
+  });
+
+  // ============================================================================
+  // 3B. Public Business Website + Live Status Lookup + MyKad/VIN Gemini OCR
+  // ============================================================================
+  app.get('/api/public/site', (req, res) => {
+    const store = readPublicSiteStore();
+    const q = String(req.query.q || '').trim().toUpperCase().slice(0, 40);
+    let matches: StoredPublicTicketStatus[] = [];
+    if (q.length >= 3) {
+      const fromTickets = store.tickets.filter(
+        (t) => t.ticketNo.toUpperCase().includes(q) || t.plateOrRef.toUpperCase().includes(q)
+      );
+      const fromBookings = store.bookings
+        .filter((b) => b.bookingNo.toUpperCase().includes(q) || b.plateOrRef.toUpperCase().includes(q))
+        .map((b) => ({
+          ticketNo: b.bookingNo,
+          plateOrRef: b.plateOrRef,
+          serviceRequested: b.serviceRequested,
+          stage:
+            b.status === 'pending-owner-approval'
+              ? 'Menunggu Kelulusan Pemilik'
+              : b.status === 'approved'
+              ? 'Disahkan / Dalam Jadual'
+              : 'Ditolak / Sila Hubungi Kaunter',
+          updatedAt: b.createdAt,
+        }));
+      matches = [...fromTickets, ...fromBookings].slice(0, 10);
+    }
+    res.json({
+      config: store.config,
+      matches,
+    });
+  });
+
+  app.post('/api/public/booking', (req, res) => {
+    const body = req.body as Partial<StoredPublicBooking>;
+    const customerName = String(body.customerName || '').trim().slice(0, 100);
+    const customerPhone = String(body.customerPhone || '').trim().slice(0, 30);
+    const customerEmail = String(body.customerEmail || '').trim().slice(0, 120);
+    const plateOrRef = String(body.plateOrRef || '').trim().toUpperCase().slice(0, 40);
+    const serviceRequested = String(body.serviceRequested || '').trim().slice(0, 180);
+    const preferredDateTime = String(body.preferredDateTime || '').trim().slice(0, 50);
+    const notes = String(body.notes || '').trim().slice(0, 300);
+    const unitSlug: StoredPublicBooking['unitSlug'] =
+      body.unitSlug === 'workshop' || body.unitSlug === 'teega' ? body.unitSlug : 'carwash-roadtax';
+
+    if (!customerName || !customerPhone || !serviceRequested) {
+      res.status(400).json({ error: 'Sila isi nama, nombor telefon dan jenis servis.' });
+      return;
+    }
+
+    const store = readPublicSiteStore();
+    const compactDate = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    const bookingNo = `WEB-${compactDate}-${String(store.bookings.length + 1).padStart(3, '0')}`;
+    const created: StoredPublicBooking = {
+      id: `pub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      bookingNo,
+      unitSlug,
+      customerName,
+      customerPhone,
+      customerEmail: customerEmail || undefined,
+      plateOrRef: plateOrRef || '-',
+      serviceRequested,
+      preferredDateTime: preferredDateTime || 'Secepat mungkin',
+      notes,
+      status: 'pending-owner-approval',
+      createdAt: new Date().toISOString(),
+    };
+    store.bookings.unshift(created);
+    writePublicSiteStore(store);
+
+    const confirmationSubject = `Pengesahan Tempahan ${bookingNo} — ${store.config.siteName}`;
+    const confirmationEmailText = [
+      `Salam ${customerName},`,
+      ``,
+      `Terima kasih kerana menghantar tempahan/pertanyaan ke ${store.config.siteName}.`,
+      ``,
+      `No. Rujukan: ${bookingNo}`,
+      `Unit / Servis: ${serviceRequested}`,
+      `No. Rujukan / Plat: ${plateOrRef || '-'}`,
+      `Tarikh & Masa Pilihan: ${created.preferredDateTime}`,
+      `Status Semasa: Menunggu Pengesahan Penyelia / Pemilik`,
+      ``,
+      `Simpan nombor rujukan ${bookingNo} untuk menyemak status terkini secara terus di laman tempahan tanpa perlu log masuk.`,
+      ``,
+      `Lokasi: ${store.config.locationLabel}`,
+      `Waktu Operasi: ${store.config.operatingHoursText}`,
+    ].join('\n');
+
+    res.json({
+      ok: true,
+      booking: created,
+      confirmationSubject,
+      confirmationEmailText,
+    });
+  });
+
+  app.post('/api/public/site/sync-config', requireVerifiedFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.firebaseUser!.uid;
+    const store = readPublicSiteStore();
+    if (store.ownerUid && store.ownerUid !== uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    const body = req.body as {
+      config?: Partial<StoredPublicSiteConfig>;
+      tickets?: StoredPublicTicketStatus[];
+    };
+    if (!store.ownerUid) store.ownerUid = uid;
+    if (body.config) {
+      store.config = {
+        ...store.config,
+        enabled: body.config.enabled !== undefined ? Boolean(body.config.enabled) : store.config.enabled,
+        siteName: String(body.config.siteName || store.config.siteName).slice(0, 120),
+        tagline: String(body.config.tagline || store.config.tagline).slice(0, 260),
+        locationLabel: String(body.config.locationLabel || store.config.locationLabel).slice(0, 140),
+        whatsappPhone: String(body.config.whatsappPhone || store.config.whatsappPhone).replace(/[^0-9+]/g, '').slice(0, 24),
+        telegramHandle: String(body.config.telegramHandle ?? store.config.telegramHandle).slice(0, 80),
+        operatingHoursText: String(body.config.operatingHoursText || store.config.operatingHoursText).slice(0, 180),
+        carwashSpotlight: String(body.config.carwashSpotlight || store.config.carwashSpotlight).slice(0, 300),
+        workshopSpotlight: String(body.config.workshopSpotlight || store.config.workshopSpotlight).slice(0, 300),
+        teegaSpotlight: String(body.config.teegaSpotlight || store.config.teegaSpotlight).slice(0, 300),
+      };
+    }
+    if (Array.isArray(body.tickets)) {
+      store.tickets = body.tickets.slice(0, 100).map((t) => ({
+        ticketNo: String(t.ticketNo || '').slice(0, 60),
+        plateOrRef: String(t.plateOrRef || '').slice(0, 60),
+        serviceRequested: String(t.serviceRequested || '').slice(0, 180),
+        stage: String(t.stage || '').slice(0, 60),
+        updatedAt: String(t.updatedAt || new Date().toISOString()),
+      }));
+    }
+    writePublicSiteStore(store);
+    res.json({ ok: true, config: store.config });
+  });
+
+  app.get('/api/public/bookings', requireVerifiedFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.firebaseUser!.uid;
+    const store = readPublicSiteStore();
+    if (store.ownerUid && store.ownerUid !== uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    res.json({ bookings: store.bookings });
+  });
+
+  app.post('/api/public/bookings/:id/decision', requireVerifiedFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.firebaseUser!.uid;
+    const store = readPublicSiteStore();
+    if (store.ownerUid && store.ownerUid !== uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    const id = String(req.params.id || '');
+    const decision = (req.body as { decision?: string })?.decision === 'rejected' ? 'rejected' : 'approved';
+    const target = store.bookings.find((b) => b.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Tempahan tidak ditemui.' });
+      return;
+    }
+    target.status = decision;
+    writePublicSiteStore(store);
+    res.json({ ok: true, booking: target });
+  });
+
+  app.post('/api/ops/scan-ic-vin', async (req, res) => {
+    try {
+      const body = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+        scanMode?: 'mykad' | 'vin';
+      };
+      const rawBase64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const mimeType = String(body.mimeType || 'image/jpeg').slice(0, 40);
+      const scanMode = body.scanMode === 'vin' ? 'vin' : 'mykad';
+      if (!rawBase64 || rawBase64.length > 4_000_000) {
+        res.status(400).json({ error: 'Sila muat naik gambar yang jelas (maksimum ~3MB).' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const prompt =
+        scanMode === 'mykad'
+          ? 'Extract Malaysian MyKad / ID details from this image cleanly for counter registration. Return empty string for any field not clearly visible. Do not guess digits.'
+          : 'Extract vehicle VIN / chassis number and license plate number from this vehicle sticker, geran, or windshield tag image cleanly. Return empty string if unclear.';
+
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data: rawBase64 } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              fullName: { type: Type.STRING },
+              icNumber: { type: Type.STRING },
+              address: { type: Type.STRING },
+              plateNo: { type: Type.STRING },
+              vinChassis: { type: Type.STRING },
+              confidenceNote: { type: Type.STRING },
+            },
+            required: ['fullName', 'icNumber', 'address', 'plateNo', 'vinChassis', 'confidenceNote'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{}') as {
+        fullName?: string;
+        icNumber?: string;
+        address?: string;
+        plateNo?: string;
+        vinChassis?: string;
+        confidenceNote?: string;
+      };
+      res.json({
+        fullName: String(parsed.fullName || ''),
+        icNumber: String(parsed.icNumber || ''),
+        address: String(parsed.address || ''),
+        plateNo: String(parsed.plateNo || ''),
+        vinChassis: String(parsed.vinChassis || ''),
+        confidenceNote: String(parsed.confidenceNote || ''),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post('/api/ops/verify-proof-photo', async (req, res) => {
+    try {
+      const body = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+        contextType?: 'attendance' | 'task';
+        label?: string;
+        gpsSummary?: string;
+        language?: 'ms' | 'en';
+      };
+      const rawBase64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const mimeType = String(body.mimeType || 'image/jpeg').slice(0, 40);
+      const contextType = body.contextType === 'task' ? 'task' : 'attendance';
+      const label = String(body.label || '').slice(0, 140);
+      const gpsSummary = String(body.gpsSummary || '').slice(0, 140);
+      const lang = body.language === 'en' ? 'English' : 'Bahasa Melayu';
+
+      if (!rawBase64 || rawBase64.length > 4_000_000) {
+        res.status(400).json({ error: 'Sila sertakan gambar bukti yang sah.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const prompt =
+        contextType === 'attendance'
+          ? `Verify this staff check-in selfie/attendance photo for "${label}" (GPS: ${gpsSummary || 'none'}). Check if a real person is clearly visible at an actual workplace/counter and NOT a blank screen, ceiling, dark void, or photo of another phone/monitor screen. Reply concisely in ${lang}.`
+          : `Verify this task completion proof photo for "${label}". Check if it clearly shows completed physical work or a real deliverable and NOT a blank, blurry, or unrelated image. Reply concisely in ${lang}.`;
+
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data: rawBase64 } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              status: { type: Type.STRING, enum: ['Verified', 'Flagged'] },
+              reason: { type: Type.STRING },
+            },
+            required: ['status', 'reason'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{}') as {
+        status?: 'Verified' | 'Flagged';
+        reason?: string;
+      };
+      res.json({
+        status: parsed.status === 'Flagged' ? 'Flagged' : 'Verified',
+        reason: String(parsed.reason || ''),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post('/api/ops/scan-vehicle', async (req, res) => {
+    try {
+      const body = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+      };
+      const rawBase64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const mimeType = String(body.mimeType || 'image/jpeg').slice(0, 40);
+      if (!rawBase64 || rawBase64.length > 4_000_000) {
+        res.status(400).json({ error: 'Sila ambil atau muat naik gambar kereta/plat yang jelas.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: rawBase64,
+          },
+          {
+            type: 'text',
+            text: 'Identify this vehicle photo for a Malaysian workshop/carwash terminal. Extract license plate number cleanly (spaces/uppercase, empty string if hidden), best-estimate make and model (e.g. "Perodua Myvi G3", "Honda City", "Proton X50"), exterior color, and a short 1-sentence condition note if visible damage/dirt is noticed.',
+          },
+        ],
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              plateNo: { type: 'string' },
+              makeModel: { type: 'string' },
+              vehicleColor: { type: 'string' },
+              conditionNote: { type: 'string' },
+            },
+            required: ['plateNo', 'makeModel', 'vehicleColor', 'conditionNote'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+        plateNo?: string;
+        makeModel?: string;
+        vehicleColor?: string;
+        conditionNote?: string;
+      };
+      res.json({
+        plateNo: String(parsed.plateNo || '').toUpperCase().trim(),
+        makeModel: String(parsed.makeModel || '').trim(),
+        vehicleColor: String(parsed.vehicleColor || '').trim(),
+        conditionNote: String(parsed.conditionNote || '').trim(),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post('/api/ops/scan-product', async (req, res) => {
+    try {
+      const body = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+        industryHint?: string;
+      };
+      const rawBase64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const mimeType = String(body.mimeType || 'image/jpeg').slice(0, 40);
+      const industryHint = String(body.industryHint || '').slice(0, 120).trim();
+      if (!rawBase64 || rawBase64.length > 4_000_000) {
+        res.status(400).json({ error: 'Sila ambil atau muat naik gambar produk/label yang jelas.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: rawBase64,
+          },
+          {
+            type: 'text',
+            text: `Extract structured inventory product details from this photo for a Malaysian multi-industry business stock intake system (retail, pharmacy/clinic, automotive spare parts, F&B, salon, hardware, etc.).${industryHint ? ` Industry context: ${industryHint}.` : ''} Read packaging, labels, part numbers, barcodes, price tags, batch/lot numbers, and expiry dates accurately. Convert expiry dates to YYYY-MM-DD when possible (empty string if not visible). Use empty string when text is not visible and 0 when price is not visible. Do NOT guess stock quantity — the human enters quantity manually.`,
+          },
+        ],
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              productName: { type: 'string' },
+              brand: { type: 'string' },
+              category: { type: 'string' },
+              skuCode: { type: 'string' },
+              barcode: { type: 'string' },
+              unit: { type: 'string' },
+              packSize: { type: 'string' },
+              batchNo: { type: 'string' },
+              expiryDate: { type: 'string' },
+              compatibleModels: { type: 'string' },
+              suggestedSupplier: { type: 'string' },
+              suggestedMinLevel: { type: 'number' },
+              detectedPrice: { type: 'number' },
+              descriptionNote: { type: 'string' },
+            },
+            required: [
+              'productName',
+              'brand',
+              'category',
+              'skuCode',
+              'barcode',
+              'unit',
+              'packSize',
+              'batchNo',
+              'expiryDate',
+              'compatibleModels',
+              'suggestedSupplier',
+              'suggestedMinLevel',
+              'detectedPrice',
+              'descriptionNote',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+        productName?: string;
+        brand?: string;
+        category?: string;
+        skuCode?: string;
+        barcode?: string;
+        unit?: string;
+        packSize?: string;
+        batchNo?: string;
+        expiryDate?: string;
+        compatibleModels?: string;
+        suggestedSupplier?: string;
+        suggestedMinLevel?: number;
+        detectedPrice?: number;
+        descriptionNote?: string;
+      };
+      res.json({
+        productName: String(parsed.productName || '').trim(),
+        brand: String(parsed.brand || '').trim(),
+        category: String(parsed.category || '').trim(),
+        skuCode: String(parsed.skuCode || '').toUpperCase().trim(),
+        barcode: String(parsed.barcode || '').trim(),
+        unit: String(parsed.unit || 'unit').trim(),
+        packSize: String(parsed.packSize || '').trim(),
+        batchNo: String(parsed.batchNo || '').trim(),
+        expiryDate: String(parsed.expiryDate || '').trim(),
+        compatibleModels: String(parsed.compatibleModels || '').trim(),
+        suggestedSupplier: String(parsed.suggestedSupplier || '').trim(),
+        suggestedMinLevel: Math.max(1, Number(parsed.suggestedMinLevel) || 3),
+        detectedPrice: Math.max(0, Number(parsed.detectedPrice) || 0),
+        descriptionNote: String(parsed.descriptionNote || '').trim(),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post('/api/ops/online-biz-remix', async (req, res) => {
+    try {
+      const body = req.body as {
+        brandName?: string;
+        brandTone?: string;
+        mode?: string;
+        fulfillmentMode?: string;
+        hqWebsiteUrl?: string;
+        agentCode?: string;
+        affiliateUrl?: string;
+        rawMaterialText?: string;
+        productFocus?: string;
+        bankName?: string;
+        accountNo?: string;
+        accountHolder?: string;
+        duitNowNote?: string;
+        postageSm?: number;
+        postageSs?: number;
+        imageBase64?: string;
+        mimeType?: string;
+        language?: string;
+      };
+
+      const brandName = String(body.brandName || 'Teega House of Snack').slice(0, 120);
+      const rawText = String(body.rawMaterialText || '').slice(0, 4000).trim();
+      const affiliateUrl = String(body.affiliateUrl || '').slice(0, 400).trim();
+      const productFocus = String(body.productFocus || '').slice(0, 200).trim();
+      const isEn = body.language === 'en';
+      const rawImg = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const mimeType = String(body.mimeType || 'image/jpeg').slice(0, 40);
+
+      if (!rawText && !affiliateUrl && !productFocus && !rawImg) {
+        res.status(400).json({
+          error: isEn
+            ? 'Paste HQ/agent materials, an affiliate link, or upload a product photo first.'
+            : 'Sila tampal bahan HQ/ejen, link affiliate, atau muat naik gambar produk dahulu.',
+        });
+        return;
+      }
+
+      const inputBlocks: Array<
+        | { type: 'text'; text: string }
+        | { type: 'image'; mime_type: string; data: string }
+      > = [];
+
+      if (rawImg && rawImg.length <= 4_000_000) {
+        inputBlocks.push({
+          type: 'image',
+          mime_type: mimeType,
+          data: rawImg,
+        });
+      }
+
+      const paymentBlock =
+        body.mode === 'affiliate'
+          ? `Checkout mode: Direct Affiliate Link ONLY (${affiliateUrl || body.hqWebsiteUrl || ''}). Do NOT ask customers to bank transfer.`
+          : `Bank: ${body.bankName || '-'} | No Akaun: ${body.accountNo || '-'} | Nama: ${body.accountHolder || '-'} | DuitNow: ${body.duitNowNote || '-'} | Postage SM: RM${Number(body.postageSm) || 0}, SS: RM${Number(body.postageSs) || 0}${affiliateUrl ? ` | Optional Affiliate Link: ${affiliateUrl}` : ''}`;
+
+      inputBlocks.push({
+        type: 'text',
+        text: `You are an all-in-one Malaysian online business & affiliate marketing director, video scriptwriter, and WhatsApp sales closer.
+Language output: ${isEn ? 'English' : 'Natural, persuasive Bahasa Melayu (gaya santai Malaysia, bukan terjemahan kaku)'}.
+Brand: ${brandName}
+Mode: ${body.mode || 'hybrid'} | Fulfillment: ${body.fulfillmentMode || 'direct-hq'} (direct-hq means NO stock held locally — customer pays owner first, then owner orders direct from HQ website ${body.hqWebsiteUrl || ''}).
+Agent Code: ${body.agentCode || '-'}
+Tone: ${body.brandTone || 'Mesra, meyakinkan, padat, senang close jualan'}
+Product Focus: ${productFocus || '-'}
+Affiliate / Source URL: ${affiliateUrl || body.hqWebsiteUrl || '-'}
+Payment / Checkout Info: ${paymentBlock}
+
+Raw Material from HQ / Agent / Product Info:
+${rawText || '(Use product focus, URL, and/or attached photo to craft fresh angles.)'}
+
+Generate a complete, ready-to-post pack so the owner does zero rewriting:
+1. captionPost: Attention-grabbing social caption (TikTok/IG/FB/WhatsApp Status) with hook, benefits, hashtags, and clear CTA${affiliateUrl ? ' including the exact affiliate link' : ''}.
+2. posterCopy: Clean headline, 3 punchy bullet points, promo badge line, and bottom CTA ready for a poster/flyer.
+3. videoScript916: 15-30 second vertical 9:16 short video storyboard with [0-3s HOOK], visual shot cues, on-screen text overlays, and closing CTA.
+4. voiceoverScript: Natural spoken voiceover script timed to ~20 seconds, easy to read straight into a phone mic or TTS.
+5. replyPaymentScript: Ready-to-send PM / WhatsApp reply to close interested customers, clearly embedding the exact Payment / Bank / DuitNow details (or Affiliate Checkout link in affiliate mode) and asking for their Name, Phone, Address, and Payment Slip.
+6. objectionFaq: 3 crisp ready-to-copy replies for common objections (price, SM vs SS postage/delivery time, authenticity/halal/quality).
+7. paymentConfirmAndHqOrder: Two short templates separated clearly — (A) polite receipt confirmation to send to the customer after verifying payment, and (B) formatted HQ dropship order block to copy/paste directly into the HQ website/order form.`,
+      });
+
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        input: inputBlocks,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              captionPost: { type: 'string' },
+              posterCopy: { type: 'string' },
+              videoScript916: { type: 'string' },
+              voiceoverScript: { type: 'string' },
+              replyPaymentScript: { type: 'string' },
+              objectionFaq: { type: 'string' },
+              paymentConfirmAndHqOrder: { type: 'string' },
+            },
+            required: [
+              'captionPost',
+              'posterCopy',
+              'videoScript916',
+              'voiceoverScript',
+              'replyPaymentScript',
+              'objectionFaq',
+              'paymentConfirmAndHqOrder',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as Record<string, unknown>;
+      res.json({
+        captionPost: String(parsed.captionPost || '').trim(),
+        posterCopy: String(parsed.posterCopy || '').trim(),
+        videoScript916: String(parsed.videoScript916 || '').trim(),
+        voiceoverScript: String(parsed.voiceoverScript || '').trim(),
+        replyPaymentScript: String(parsed.replyPaymentScript || '').trim(),
+        objectionFaq: String(parsed.objectionFaq || '').trim(),
+        paymentConfirmAndHqOrder: String(parsed.paymentConfirmAndHqOrder || '').trim(),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post('/api/ops/check-hq-url', async (req, res) => {
+    try {
+      const body = req.body as {
+        url?: string;
+        brandName?: string;
+        language?: 'ms' | 'en';
+      };
+      const targetUrl = String(body.url || '').trim();
+      const brandName = String(body.brandName || '').slice(0, 100).trim();
+      const isEn = body.language === 'en';
+
+      if (!targetUrl || !isSafePublicWebhookUrl(targetUrl)) {
+        res.status(400).json({
+          error: isEn
+            ? 'Please enter a valid public HTTPS website or affiliate URL.'
+            : 'Sila masukkan URL laman web HQ atau link affiliate HTTPS awam yang sah.',
+        });
+        return;
+      }
+
+      let fetchedStatus = 0;
+      let pageSnippet = '';
+      let fetchNote = '';
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const upstream = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; BusinessOSChecker/1.0)',
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+          },
+          signal: controller.signal,
+        });
+        fetchedStatus = upstream.status;
+        const html = (await upstream.text()).slice(0, 160_000);
+
+        // Extract title, meta tags, and JSON-LD blocks (useful for Shopify/WooCommerce stock & prices)
+        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const ogTitle = html.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i);
+        const ogDesc = html.match(/property=["']og:description["'][^>]*content=["']([^"']+)["']/i);
+        const jsonLdMatches = [...html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)]
+          .slice(0, 4)
+          .map((m) => m[1].trim().slice(0, 2000));
+
+        const cleanText = html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 6500);
+
+        pageSnippet = [
+          titleMatch ? `TITLE: ${titleMatch[1].replace(/\s+/g, ' ').trim()}` : '',
+          ogTitle ? `OG_TITLE: ${ogTitle[1].trim()}` : '',
+          ogDesc ? `OG_DESC: ${ogDesc[1].trim()}` : '',
+          jsonLdMatches.length > 0 ? `STRUCTURED_DATA: ${jsonLdMatches.join(' | ')}` : '',
+          `VISIBLE_TEXT: ${cleanText}`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 10_000);
+      } catch (err) {
+        fetchNote = err instanceof Error ? err.message : 'Unable to fetch URL directly.';
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (!pageSnippet || pageSnippet.length < 40) {
+        res.json({
+          url: targetUrl,
+          httpStatus: fetchedStatus,
+          pageTitle: brandName || targetUrl,
+          stockStatus: 'unknown',
+          stockSummary: isEn
+            ? `This website did not expose readable product/stock text directly (${fetchNote || `HTTP ${fetchedStatus}`}). Sites like Shopee/TikTok/login portals require opening the link manually or pasting product details into Studio AI.`
+            : `Laman ini tidak membenarkan pembacaan stok/teks secara automatik (${fetchNote || `HTTP ${fetchedStatus}`}). Sesetengah laman seperti Shopee/TikTok atau portal ejen berlog masuk perlu disemak terus atau tampal info produk ke dalam Studio AI.`,
+          detectedPriceText: '',
+          extractedHighlights: '',
+          suggestedPostAngle: isEn
+            ? 'Paste the latest HQ promo copy or product photo into Studio AI to build your campaign.'
+            : 'Tampal teks promo terkini daripada HQ atau muat naik gambar produk ke dalam Studio AI.',
+          checkedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        input: [
+          {
+            type: 'text',
+            text: `You are analyzing a fetched public web page from an online brand/HQ or affiliate product URL for a Malaysian seller.
+Language: ${isEn ? 'English' : 'Bahasa Melayu'}.
+URL: ${targetUrl}
+Brand hint: ${brandName || '-'}
+HTTP Status: ${fetchedStatus}
+
+Be strictly honest! Do NOT invent stock counts or prices if the page does not explicitly show them. If the page requires login, shows a captcha, or hides stock behind client-side JS, set stockStatus to "unknown" and explain clearly in stockSummary.
+
+Fetched Page Content:
+${pageSnippet}`,
+          },
+        ],
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              pageTitle: { type: 'string' },
+              stockStatus: {
+                type: 'string',
+                enum: ['in-stock', 'low-stock', 'out-of-stock', 'unknown'],
+              },
+              stockSummary: { type: 'string' },
+              detectedPriceText: { type: 'string' },
+              extractedHighlights: { type: 'string' },
+              suggestedPostAngle: { type: 'string' },
+            },
+            required: [
+              'pageTitle',
+              'stockStatus',
+              'stockSummary',
+              'detectedPriceText',
+              'extractedHighlights',
+              'suggestedPostAngle',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+        pageTitle?: string;
+        stockStatus?: string;
+        stockSummary?: string;
+        detectedPriceText?: string;
+        extractedHighlights?: string;
+        suggestedPostAngle?: string;
+      };
+
+      const statusRaw = String(parsed.stockStatus || 'unknown');
+      const stockStatus =
+        statusRaw === 'in-stock' || statusRaw === 'low-stock' || statusRaw === 'out-of-stock'
+          ? statusRaw
+          : 'unknown';
+
+      res.json({
+        url: targetUrl,
+        httpStatus: fetchedStatus,
+        pageTitle: String(parsed.pageTitle || brandName || targetUrl).trim(),
+        stockStatus,
+        stockSummary: String(parsed.stockSummary || '').trim(),
+        detectedPriceText: String(parsed.detectedPriceText || '').trim(),
+        extractedHighlights: String(parsed.extractedHighlights || '').trim(),
+        suggestedPostAngle: String(parsed.suggestedPostAngle || '').trim(),
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  // ============================================================================
+  // Shared Team Inbox Webhooks (Inbound n8n / WhatsApp / CRM Sync & AI Assist)
+  // ============================================================================
+  const TEAM_INBOX_EVENTS_PATH = path.resolve(DATA_DIR, 'team_inbox_events.json');
+  if (!TEAM_INBOX_EVENTS_PATH.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Invalid team inbox events path.');
+  }
+
+  interface QueuedTeamInboxEvent {
+    id: string;
+    unitId: string;
+    customerName: string;
+    customerPhone: string;
+    companyName?: string;
+    referenceCode?: string;
+    channel: 'whatsapp' | 'whatsapp-call' | 'public-web' | 'walkin';
+    text: string;
+    callDurationSec?: number;
+    receivedAt: string;
+  }
+
+  function readTeamInboxEvents(): QueuedTeamInboxEvent[] {
+    try {
+      if (!fs.existsSync(TEAM_INBOX_EVENTS_PATH)) return [];
+      const parsed = JSON.parse(fs.readFileSync(TEAM_INBOX_EVENTS_PATH, 'utf8'));
+      return Array.isArray(parsed) ? (parsed as QueuedTeamInboxEvent[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeTeamInboxEvents(events: QueuedTeamInboxEvent[]): void {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(TEAM_INBOX_EVENTS_PATH, JSON.stringify(events.slice(0, 150), null, 2), 'utf8');
+  }
+
+  function isSafePublicWebhookUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  app.get('/api/public/team-inbox-webhook', (req, res) => {
+    const mode = String(req.query['hub.mode'] || '');
+    const challenge = String(req.query['hub.challenge'] || '');
+    const verifyToken = String(req.query['hub.verify_token'] || '');
+    const expected = process.env.WHATSAPP_VERIFY_TOKEN || '';
+    if (mode === 'subscribe' && challenge && (!expected || verifyToken === expected)) {
+      res.status(200).send(challenge);
+      return;
+    }
+    res.json({
+      ok: true,
+      endpoint: '/api/public/team-inbox-webhook',
+      note: 'Send POST JSON with { unitId, customerName, customerPhone, text, channel } from n8n, Make, Zapier, or WhatsApp Cloud API.',
+    });
+  });
+
+  app.post('/api/public/team-inbox-webhook', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const unitId = String(body.unitId || req.query.unitId || 'default').slice(0, 60);
+    const customerName = String(body.customerName || body.name || body.fromName || 'Pelanggan WhatsApp').slice(0, 100);
+    const customerPhone = String(body.customerPhone || body.phone || body.from || '').slice(0, 32);
+    const companyName = String(body.companyName || body.company || '').slice(0, 120);
+    const referenceCode = String(body.referenceCode || body.plateNo || '').slice(0, 40);
+    const text = String(body.text || body.message || body.body || '').trim().slice(0, 1500);
+    const rawChannel = String(body.channel || 'whatsapp');
+    const channel: QueuedTeamInboxEvent['channel'] =
+      rawChannel === 'whatsapp-call' || rawChannel === 'public-web' || rawChannel === 'walkin'
+        ? rawChannel
+        : 'whatsapp';
+    const callDurationSec =
+      typeof body.callDurationSec === 'number' ? Math.max(0, Math.min(7200, body.callDurationSec)) : undefined;
+
+    if (!text && channel !== 'whatsapp-call') {
+      res.status(400).json({ error: 'Medan "text" atau "message" diperlukan.' });
+      return;
+    }
+
+    const evt: QueuedTeamInboxEvent = {
+      id: `wh-in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      unitId,
+      customerName,
+      customerPhone,
+      companyName: companyName || undefined,
+      referenceCode: referenceCode || undefined,
+      channel,
+      text: text || 'Panggilan WhatsApp masuk',
+      callDurationSec,
+      receivedAt: new Date().toISOString(),
+    };
+    const current = readTeamInboxEvents();
+    writeTeamInboxEvents([evt, ...current]);
+    res.json({ ok: true, queuedId: evt.id, unitId });
+  });
+
+  app.get('/api/ops/team-inbox-events', (req, res) => {
+    const unitId = String(req.query.unitId || '').trim();
+    const events = readTeamInboxEvents();
+    const filtered = unitId ? events.filter((e) => e.unitId === unitId || e.unitId === 'all') : events;
+    res.json({ events: filtered });
+  });
+
+  app.post('/api/ops/team-inbox-events/ack', (req, res) => {
+    const ids = Array.isArray((req.body as { ids?: unknown })?.ids)
+      ? ((req.body as { ids: unknown[] }).ids.map((x) => String(x)))
+      : [];
+    if (ids.length === 0) {
+      res.json({ ok: true, remaining: readTeamInboxEvents().length });
+      return;
+    }
+    const idSet = new Set(ids);
+    const remaining = readTeamInboxEvents().filter((e) => !idSet.has(e.id));
+    writeTeamInboxEvents(remaining);
+    res.json({ ok: true, remaining: remaining.length });
+  });
+
+  app.post('/api/ops/webhook-dispatch', async (req, res) => {
+    try {
+      const body = req.body as {
+        webhookUrl?: string;
+        secret?: string;
+        eventName?: string;
+        payload?: Record<string, unknown>;
+      };
+      const webhookUrl = String(body.webhookUrl || '').trim();
+      if (!webhookUrl || !isSafePublicWebhookUrl(webhookUrl)) {
+        res.status(400).json({
+          error: 'Sila masukkan URL Webhook HTTPS awam yang sah (contoh: https://your-n8n.app/webhook/...).',
+        });
+        return;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const upstream = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(body.secret ? { 'X-Wayline-Secret': String(body.secret).slice(0, 120) } : {}),
+          },
+          body: JSON.stringify({
+            event: String(body.eventName || 'wayline.inbox.automation').slice(0, 80),
+            sentAt: new Date().toISOString(),
+            ...(body.payload || {}),
+          }),
+          signal: controller.signal,
+        });
+        const responsePreview = (await upstream.text()).slice(0, 300);
+        res.json({
+          ok: upstream.ok,
+          statusCode: upstream.status,
+          responsePreview,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? `Gagal hubungi webhook: ${err.message}` : 'Gagal menghantar webhook.',
+      });
+    }
+  });
+
+  app.post('/api/ops/inbox-ai-assist', async (req, res) => {
+    try {
+      const body = req.body as {
+        businessName?: string;
+        customerName?: string;
+        referenceCode?: string;
+        conversationTranscript?: string;
+        catalogSummary?: string;
+        currency?: string;
+        language?: 'ms' | 'en';
+      };
+      const transcript = String(body.conversationTranscript || '').trim().slice(0, 4000);
+      if (!transcript) {
+        res.status(400).json({ error: 'Tiada transkrip perbualan untuk dianalisis.' });
+        return;
+      }
+      const langLabel = body.language === 'en' ? 'English' : 'Bahasa Melayu';
+      const currency = String(body.currency || 'RM').slice(0, 10);
+      const ai = getAiClient();
+
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        system_instruction: `You are the operations assistant for "${String(body.businessName || 'Business').slice(0, 100)}". Read the customer WhatsApp/call timeline (ignoring internal staff notes for customer wording) and prepare: 1) a polite, ready-to-send customer reply in ${langLabel}, 2) a crisp 1-sentence CRM call/chat summary, 3) best CRM deal stage, and 4) an optional suggested quotation line item title and numeric amount in ${currency} based on the catalog when price/quote is discussed.`,
+        input: `Customer: ${String(body.customerName || 'Pelanggan')}\nRef/Plate: ${String(body.referenceCode || '-')}\nCatalog:\n${String(body.catalogSummary || '-')}\n\nTimeline:\n${transcript}`,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              replyDraft: { type: 'string' },
+              callSummary: { type: 'string' },
+              suggestedDealStage: {
+                type: 'string',
+                enum: ['New Lead', 'Slot Check', 'Quote Requested', 'Quote Sent', 'Confirmed', 'Won'],
+              },
+              suggestedQuoteTitle: { type: 'string' },
+              suggestedQuoteAmount: { type: 'number' },
+            },
+            required: [
+              'replyDraft',
+              'callSummary',
+              'suggestedDealStage',
+              'suggestedQuoteTitle',
+              'suggestedQuoteAmount',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+        replyDraft?: string;
+        callSummary?: string;
+        suggestedDealStage?: string;
+        suggestedQuoteTitle?: string;
+        suggestedQuoteAmount?: number;
+      };
+      res.json({
+        replyDraft: String(parsed.replyDraft || ''),
+        callSummary: String(parsed.callSummary || ''),
+        suggestedDealStage: String(parsed.suggestedDealStage || 'Slot Check'),
+        suggestedQuoteTitle: String(parsed.suggestedQuoteTitle || ''),
+        suggestedQuoteAmount: Number(parsed.suggestedQuoteAmount) || 0,
+      });
+    } catch (err) {
+      const info = formatGeminiError(err);
+      res.status(info.status).json({ error: info.message });
+    }
   });
 
   // ============================================================================

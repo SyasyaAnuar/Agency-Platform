@@ -1,12 +1,15 @@
 import {
   BusinessOSState,
   IndustryBlueprintId,
+  OpsAutomationRule,
   OpsComplianceItem,
   OpsModuleCode,
   OpsStaffActionPermissions,
   OpsStaffMember,
+  OpsWebhookIntegrationConfig,
   OpsWorkChatMessage,
 } from '../types/agency';
+import { DEFAULT_MONEY_ACCOUNTS, deriveUnitCodePrefix } from '../utils/opsEngineHelpers';
 
 function isoDaysFromToday(daysOffset: number): string {
   const d = new Date();
@@ -164,6 +167,7 @@ export const DEFAULT_LEAD_ACTION_PERMS: OpsStaffActionPermissions = {
   canEditStock: true,
   canVoidOrDiscount: true,
   canViewCustomerPhone: true,
+  canEditClinicalOrJobNotes: true,
 };
 
 export const DEFAULT_OPERATOR_ACTION_PERMS: OpsStaffActionPermissions = {
@@ -172,7 +176,179 @@ export const DEFAULT_OPERATOR_ACTION_PERMS: OpsStaffActionPermissions = {
   canEditStock: false,
   canVoidOrDiscount: false,
   canViewCustomerPhone: true,
+  canEditClinicalOrJobNotes: false,
 };
+
+export interface StaffRolePreset {
+  id: string;
+  labelMs: string;
+  labelEn: string;
+  roleTitle: string;
+  allowedModules: OpsModuleCode[];
+  actionPermissions: OpsStaffActionPermissions;
+  isManager?: boolean;
+}
+
+export const STAFF_ROLE_PRESETS: ReadonlyArray<StaffRolePreset> = [
+  {
+    id: 'cashier',
+    labelMs: 'Juruwang / Billing',
+    labelEn: 'Cashier / Billing',
+    roleTitle: 'Juruwang & Kaunter',
+    allowedModules: ['B', 'F'],
+    actionPermissions: {
+      canKeyInSale: true,
+      canEditPrice: false,
+      canEditStock: false,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: true,
+      canEditClinicalOrJobNotes: false,
+    },
+    isManager: false,
+  },
+  {
+    id: 'foreman',
+    labelMs: 'Foreman / Mekanik / Kru',
+    labelEn: 'Foreman / Technician',
+    roleTitle: 'Foreman / Teknikal',
+    allowedModules: ['C', 'F'],
+    actionPermissions: {
+      canKeyInSale: false,
+      canEditPrice: false,
+      canEditStock: false,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: false,
+      canEditClinicalOrJobNotes: true,
+    },
+    isManager: false,
+  },
+  {
+    id: 'purchasing',
+    labelMs: 'Purchasing / Stok',
+    labelEn: 'Purchasing / Inventory',
+    roleTitle: 'Stok & Pembelian',
+    allowedModules: ['D', 'F'],
+    actionPermissions: {
+      canKeyInSale: false,
+      canEditPrice: false,
+      canEditStock: true,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: false,
+      canEditClinicalOrJobNotes: false,
+    },
+    isManager: false,
+  },
+  {
+    id: 'roadtax',
+    labelMs: 'Roadtax / Insurans / Kaunter',
+    labelEn: 'Roadtax / Counter Services',
+    roleTitle: 'Pegawai Roadtax & Insurans',
+    allowedModules: ['B', 'C', 'F'],
+    actionPermissions: {
+      canKeyInSale: true,
+      canEditPrice: true,
+      canEditStock: false,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: true,
+      canEditClinicalOrJobNotes: true,
+    },
+    isManager: false,
+  },
+  {
+    id: 'nurse',
+    labelMs: 'Jururawat (Baca Rekod Sahaja)',
+    labelEn: 'Nurse (View Rx Only)',
+    roleTitle: 'Jururawat / Pembantu Klinik',
+    allowedModules: ['B', 'C', 'F'],
+    actionPermissions: {
+      canKeyInSale: true,
+      canEditPrice: false,
+      canEditStock: false,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: true,
+      canEditClinicalOrJobNotes: false,
+    },
+    isManager: false,
+  },
+  {
+    id: 'doctor',
+    labelMs: 'Doktor / Pengamal Klinikal',
+    labelEn: 'Doctor / Clinician',
+    roleTitle: 'Doktor / Pengamal',
+    allowedModules: ['C', 'F'],
+    actionPermissions: {
+      canKeyInSale: false,
+      canEditPrice: false,
+      canEditStock: false,
+      canVoidOrDiscount: false,
+      canViewCustomerPhone: true,
+      canEditClinicalOrJobNotes: true,
+    },
+    isManager: false,
+  },
+  {
+    id: 'manager',
+    labelMs: 'Pengurus / Manager Industri',
+    labelEn: 'Industry / Branch Manager',
+    roleTitle: 'Pengurus Operasi',
+    allowedModules: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+    actionPermissions: {
+      canKeyInSale: true,
+      canEditPrice: true,
+      canEditStock: true,
+      canVoidOrDiscount: true,
+      canViewCustomerPhone: true,
+      canEditClinicalOrJobNotes: true,
+    },
+    isManager: true,
+  },
+];
+
+export type PortalIndustryGroupId =
+  | 'automotive'
+  | 'healthcare'
+  | 'agriculture'
+  | 'warehouse'
+  | 'fnb-retail'
+  | 'services';
+
+export function getPortalIndustryGroupId(industryId: IndustryBlueprintId): PortalIndustryGroupId {
+  switch (industryId) {
+    case 'automotive-car':
+    case 'automotive-moto':
+    case 'carwash-detailing':
+    case 'carwash-roadtax-cafe':
+    case 'workshop-field':
+      return 'automotive';
+    case 'clinic-wellness':
+      return 'healthcare';
+    case 'agriculture-agro':
+      return 'agriculture';
+    case 'warehouse-logistics':
+      return 'warehouse';
+    case 'fnb-retail-vendor':
+      return 'fnb-retail';
+    default:
+      return 'services';
+  }
+}
+
+export function getPortalIndustryGroupLabel(groupId: PortalIndustryGroupId, isMs: boolean): string {
+  switch (groupId) {
+    case 'automotive':
+      return isMs ? 'Automotif (Kereta, Motor, Carwash & Roadtax)' : 'Automotive (Car, Moto, Carwash & Roadtax)';
+    case 'healthcare':
+      return isMs ? 'Kesihatan & Klinik / Pergigian' : 'Healthcare & Clinic / Wellness';
+    case 'agriculture':
+      return isMs ? 'Pertanian, Ladang & Agro' : 'Agriculture & Agro Supply';
+    case 'warehouse':
+      return isMs ? 'Gudang, B2B & Logistik' : 'Warehouse, B2B & Logistics';
+    case 'fnb-retail':
+      return isMs ? 'Makanan, Kafe & Runcit' : 'F&B, Cafe & Retail';
+    default:
+      return isMs ? 'Servis & Operasi Lain' : 'Services & General Operations';
+  }
+}
 
 export function getEffectiveStaffActionPermissions(
   staff: OpsStaffMember | null,
@@ -187,6 +363,8 @@ export function getEffectiveStaffActionPermissions(
     canEditStock: staff.actionPermissions?.canEditStock ?? false,
     canVoidOrDiscount: staff.actionPermissions?.canVoidOrDiscount ?? false,
     canViewCustomerPhone: staff.actionPermissions?.canViewCustomerPhone ?? true,
+    canEditClinicalOrJobNotes:
+      staff.actionPermissions?.canEditClinicalOrJobNotes ?? Boolean(staff.isManager),
   };
 }
 
@@ -206,19 +384,28 @@ export function buildStarterWorkChat(businessName: string): OpsWorkChatMessage[]
 
 function enrichStaffDefaults(staffList: OpsStaffMember[]): OpsStaffMember[] {
   return staffList.map((s, idx) => {
+    const isResigned = s.employmentStatus === 'Resigned';
     const code = s.staffCode || `STF-${String(idx + 1).padStart(2, '0')}`;
-    const pin = s.pinCode || String((idx + 1) * 1111).slice(0, 4);
+    const pin = isResigned ? '' : s.pinCode || String((idx + 1) * 1111).slice(0, 4);
     const defaultPerms = idx === 0 ? DEFAULT_LEAD_ACTION_PERMS : DEFAULT_OPERATOR_ACTION_PERMS;
+    const inferredManager =
+      typeof s.isManager === 'boolean'
+        ? s.isManager
+        : /pengurus|manager|supervisor|penyelia|doktor|doctor/i.test(s.role || '') || idx === 0;
     return {
       ...s,
+      employmentStatus: isResigned ? 'Resigned' : 'Active',
       staffCode: code,
       pinCode: pin,
-      allowedModules:
-        Array.isArray(s.allowedModules) && s.allowedModules.length > 0
-          ? s.allowedModules
-          : idx === 0
-          ? ['A', 'B', 'C', 'D', 'E', 'F', 'G']
-          : ['B', 'C', 'D', 'F'],
+      clockedIn: isResigned ? false : Boolean(s.clockedIn),
+      isManager: inferredManager,
+      allowedModules: isResigned
+        ? []
+        : Array.isArray(s.allowedModules) && s.allowedModules.length > 0
+        ? s.allowedModules
+        : idx === 0
+        ? ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+        : ['B', 'C', 'D', 'F'],
       actionPermissions: s.actionPermissions
         ? {
             canKeyInSale: Boolean(s.actionPermissions.canKeyInSale),
@@ -226,9 +413,14 @@ function enrichStaffDefaults(staffList: OpsStaffMember[]): OpsStaffMember[] {
             canEditStock: Boolean(s.actionPermissions.canEditStock),
             canVoidOrDiscount: Boolean(s.actionPermissions.canVoidOrDiscount),
             canViewCustomerPhone: s.actionPermissions.canViewCustomerPhone ?? true,
+            canEditClinicalOrJobNotes:
+              s.actionPermissions.canEditClinicalOrJobNotes ?? (idx === 0 || inferredManager),
           }
-        : defaultPerms,
-      commissionRatePct: typeof s.commissionRatePct === 'number' ? s.commissionRatePct : idx === 0 ? 3 : 5,
+        : {
+            ...defaultPerms,
+            canEditClinicalOrJobNotes: idx === 0 || inferredManager,
+          },
+      commissionRatePct: typeof s.commissionRatePct === 'number' ? s.commissionRatePct : 0,
       accruedCommission: typeof s.accruedCommission === 'number' ? s.accruedCommission : 0,
       paidCommission: typeof s.paidCommission === 'number' ? s.paidCommission : 0,
     };
@@ -401,7 +593,7 @@ export function computeStatutoryPayroll(gross: number): StatutoryPayrollBreakdow
   };
 }
 
-export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
+function createRawBlueprintState(id: IndustryBlueprintId): BusinessOSState {
   const nowIso = new Date().toISOString();
 
   if (id === 'automotive-car') {
@@ -911,23 +1103,37 @@ export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
     return {
       businessName: 'One-Stop Multi-Servis',
       industryId: 'carwash-roadtax-cafe',
-      industrySubtitle: 'Servis Kenderaan · Roadtax & Insurans · Kafe Vendor',
+      industrySubtitle: 'Servis Kenderaan · Roadtax & Insurans (En Asri) · Kafe Vendor',
       currency: 'RM',
-      entityALabel: 'Entiti A (Servis & Roadtax)',
-      entityBLabel: 'Entiti B (Kafe Vendor)',
+      entityALabel: 'Syarikat A (Carwash & Kafe Vendor)',
+      entityBLabel: 'Syarikat B (Roadtax, Insurans & Puspakom)',
       recordCodeLabel: 'No. Plat / Rujukan',
       expiryCategoryLabel: 'Roadtax / Insurans / Puspakom',
       adminPin: '',
       tier: 'division',
       allowedModules: ALL_MODULE_CODES,
       allowPayrollInHr: true,
+      commissionEnabled: false,
+      staffDiscountPct: 10,
+      fridayBreak: {
+        enabled: true,
+        startTime: '12:45',
+        endTime: '14:45',
+        blockCashierCheckout: true,
+        fridayAfternoonShiftStart: '13:00',
+        operatingHoursLabel: '10:00 - 22:00 (Jumaat Rehat 12:45 - 14:45 · ~82 jam/minggu)',
+        weeklyHoursEstimate: 82,
+      },
       catalog: [
-        { id: 'cat-1', sku: 'CW-01', name: 'Cuci Snow Wash + Vacuum', category: 'service', price: 18, entitySlot: 'entityA', linkedStockId: 'stk-1', active: true },
-        { id: 'cat-2', sku: 'RT-01', name: 'Renew Roadtax & Insurans (Pakej Servis)', category: 'service', price: 380, entitySlot: 'entityA', active: true },
-        { id: 'cat-3', sku: 'KF-01', name: 'Minuman & Kuih Kafe (Vendor)', category: 'vendor', price: 8, entitySlot: 'entityB', linkedVendorId: 'ven-1', active: true },
+        { id: 'cat-1', sku: 'CW-01', name: 'Cuci Snow Wash + Vacuum (Kereta)', category: 'service', price: 18, entitySlot: 'entityA', linkedStockId: 'stk-1', active: true },
+        { id: 'cat-moto', sku: 'CW-MOTO', name: 'Cuci Motosikal Standard', category: 'service', price: 8, entitySlot: 'entityA', linkedStockId: 'stk-1', active: true, isMotoWash: true, customizablePrice: true },
+        { id: 'cat-2', sku: 'RT-01', name: 'Renew Roadtax JPJ (Isi Harga Jualan)', category: 'service', price: 90, entitySlot: 'entityB', active: true, customizablePrice: true },
+        { id: 'cat-ins', sku: 'INS-01', name: 'Insurans Kenderaan / Takaful (Isi Harga)', category: 'service', price: 420, entitySlot: 'entityB', active: true, customizablePrice: true },
+        { id: 'cat-pus', sku: 'PSK-01', name: 'Servis Pemeriksaan Puspakom (Runner)', category: 'service', price: 150, entitySlot: 'entityB', active: true, customizablePrice: true },
+        { id: 'cat-3', sku: 'KF-01', name: 'Minuman & Kuih Kafe (Vendor)', category: 'vendor', price: 8, entitySlot: 'entityA', linkedVendorId: 'ven-1', active: true },
       ],
       stock: [
-        { id: 'stk-1', name: 'Sabun Snow Wash Pekat (20L)', unit: 'tong', quantity: 2, minLevel: 4, unitCost: 75, supplierName: 'Pembekal Bahan Cuci' },
+        { id: 'stk-1', name: 'Sabun Snow Wash Pekat (20L)', unit: 'tong', quantity: 2, minLevel: 4, unitCost: 75, supplierName: 'Pembekal Bahan Cuci', skuCode: 'SKU-CW-20L' },
       ],
       vendors: [
         { id: 'ven-1', name: 'Vendor Kafe Tempatan', productType: 'Makanan & Minuman', contact: '012-4455667', commissionRatePct: 20, accruedSales: 320, paidOutTotal: 890, contractExpiry: isoDaysFromToday(14) },
@@ -936,7 +1142,9 @@ export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
       sales: [],
       expenses: [],
       staff: [
-        { id: 'stf-1', name: 'Hafiz Penyelia', role: 'Penyelia Operasi', department: 'Operasi', baseSalary: 2400, allowance: 300, shiftLabel: '9am - 6pm', clockedIn: true, lastClockAt: nowIso, annualLeaveBalance: 12, mcBalance: 10, kpiScore: 91 },
+        { id: 'stf-1', name: 'Juruwang Kaunter 1', role: 'Juruwang', department: 'Kaunter', baseSalary: 1700, allowance: 150, shiftLabel: '10:00 - 22:00 (Ikut Syif)', clockedIn: true, lastClockAt: nowIso, annualLeaveBalance: 12, mcBalance: 10, kpiScore: 91, commissionRatePct: 0 },
+        { id: 'stf-2', name: 'Tukang Cuci 1', role: 'Kru Bay Cuci', department: 'Bay Cuci', baseSalary: 1650, allowance: 150, shiftLabel: '10:00 - 22:00 (Ikut Syif)', clockedIn: true, lastClockAt: nowIso, annualLeaveBalance: 12, mcBalance: 10, kpiScore: 90, commissionRatePct: 0 },
+        { id: 'stf-3', name: 'Tukang Cuci 2', role: 'Kru Bay Cuci', department: 'Bay Cuci', baseSalary: 1650, allowance: 150, shiftLabel: '10:00 - 22:00 (Ikut Syif)', clockedIn: true, lastClockAt: nowIso, annualLeaveBalance: 12, mcBalance: 10, kpiScore: 89, commissionRatePct: 0 },
       ],
       tasks: [],
       cashCloses: [],
@@ -947,6 +1155,10 @@ export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
       campaigns: [],
       supplierBills: [],
       auditLogs: [],
+      medicalClaims: [],
+      pettyCashVouchers: [],
+      washKeys: [],
+      inspections: [],
       updatedAt: nowIso,
     };
   }
@@ -1033,6 +1245,170 @@ export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
   };
 }
 
+export function createBlueprintState(id: IndustryBlueprintId): BusinessOSState {
+  const base = createRawBlueprintState(id);
+  return {
+    ...base,
+    commissionEnabled: base.commissionEnabled ?? false,
+    staffDiscountPct: base.staffDiscountPct ?? 10,
+    fridayBreak: base.fridayBreak ? { ...DEFAULT_FRIDAY_BREAK, ...base.fridayBreak } : { ...DEFAULT_FRIDAY_BREAK },
+    whatsappBusinessPhone: base.whatsappBusinessPhone ?? DEFAULT_PUBLIC_SITE.whatsappPhone,
+    publicSite: base.publicSite ? { ...DEFAULT_PUBLIC_SITE, ...base.publicSite } : { ...DEFAULT_PUBLIC_SITE, siteName: base.businessName },
+    medicalClaims: base.medicalClaims || [],
+    pettyCashVouchers: base.pettyCashVouchers || [],
+    washKeys: base.washKeys || [],
+    inspections: base.inspections || [],
+    partFitments: base.partFitments || DEFAULT_PART_FITMENTS,
+    unitCodePrefix: base.unitCodePrefix || deriveUnitCodePrefix(base.businessName, base.industryId),
+    taskSequenceCounter: base.taskSequenceCounter ?? (base.tasks?.length || 0),
+    requireGeoPhotoAttendance: base.requireGeoPhotoAttendance ?? false,
+    moneyAccounts: base.moneyAccounts && base.moneyAccounts.length > 0 ? base.moneyAccounts : DEFAULT_MONEY_ACCOUNTS,
+    pocketLedger: base.pocketLedger || [],
+    teamInboxThreads: base.teamInboxThreads || [],
+    automationRules: base.automationRules && base.automationRules.length > 0 ? base.automationRules : DEFAULT_AUTOMATION_RULES,
+    webhookConfig: base.webhookConfig || { ...DEFAULT_WEBHOOK_CONFIG },
+    staff: enrichStaffDefaults(base.staff),
+  };
+}
+
+export const DEFAULT_AUTOMATION_RULES: OpsAutomationRule[] = [
+  {
+    id: 'auto-rule-inbound',
+    name: 'Mesej Baru → Auto-Agih Staf & Sync CRM',
+    enabled: true,
+    trigger: 'inbound_message',
+    autoAssignDept: 'Sales / Kaunter',
+    autoUpdateCrmStage: 'New Lead',
+    autoGenerateQuote: false,
+    autoNotifyTeamChat: true,
+    dispatchWebhook: true,
+  },
+  {
+    id: 'auto-rule-call-quote',
+    name: 'Tamat Panggilan / Minta Harga → Kemaskini CRM & Jana Sebut Harga',
+    enabled: true,
+    trigger: 'call_ended',
+    autoAssignDept: 'Service / Teknikal',
+    autoUpdateCrmStage: 'Quote Sent',
+    autoGenerateQuote: true,
+    autoNotifyTeamChat: true,
+    dispatchWebhook: true,
+  },
+  {
+    id: 'auto-rule-quote-req',
+    name: 'Status Sebut Harga → Hantar Slip PDF & Maklum Pasukan',
+    enabled: true,
+    trigger: 'quote_requested',
+    autoAssignDept: 'Billing',
+    autoUpdateCrmStage: 'Quote Requested',
+    autoGenerateQuote: true,
+    autoNotifyTeamChat: true,
+    dispatchWebhook: true,
+  },
+];
+
+export const DEFAULT_WEBHOOK_CONFIG: OpsWebhookIntegrationConfig = {
+  sharedNumberLabel: 'Nombor Utama Pasukan',
+  webhookSecret: '',
+  n8nWebhookUrl: '',
+  crmWebhookUrl: '',
+  crmProviderLabel: 'Zoho CRM / API Webhook',
+  autoSyncCrm: true,
+  autoAssignRoundRobin: true,
+  whatsappCloudPhoneId: '',
+};
+
+export const DEFAULT_PART_FITMENTS = [
+  {
+    id: 'fit-myvi-15',
+    modelName: 'Perodua Myvi G3 / Alza 1.5 (2NR-VE)',
+    engineCode: '2NR-VE Dual VVT-i',
+    engineOilGrade: '0W-20 / 5W-30 Fully Synthetic',
+    oilCapacityL: '3.5L',
+    oilFilterCode: '15601-BZ010 / PF-101',
+    airFilterCode: '17801-BZ140',
+    sparkPlugCode: 'SC16HR11 (Iridium)',
+    batterySize: 'M42 EFB / NS40ZL',
+    keywords: ['myvi', 'alza', '2nr', 'perodua', '1.5'],
+    compatibleSkus: ['15601-BZ010', 'PF-101', '17801-BZ140', '0W-20', '5W-30', 'M42'],
+  },
+  {
+    id: 'fit-axia-bezza',
+    modelName: 'Perodua Axia / Bezza 1.0 (1KR-VE)',
+    engineCode: '1KR-VE 3-Silinder',
+    engineOilGrade: '0W-20 Fully Synthetic',
+    oilCapacityL: '3.0L',
+    oilFilterCode: '15601-BZ030 / PF-102',
+    airFilterCode: '17801-BZ100',
+    sparkPlugCode: 'XU22HDR9',
+    batterySize: 'M42 / NS40ZL',
+    keywords: ['axia', 'bezza', '1kr', '1.0', 'perodua'],
+    compatibleSkus: ['15601-BZ030', 'PF-102', '17801-BZ100', '0W-20', 'NS40ZL'],
+  },
+  {
+    id: 'fit-saga-blm',
+    modelName: 'Proton Saga VVT / Persona / Iriz 1.3–1.6',
+    engineCode: 'CamPro VVT',
+    engineOilGrade: '5W-30 / 10W-40 Semi/Full',
+    oilCapacityL: '4.0L',
+    oilFilterCode: 'PW811577 / PF-201',
+    airFilterCode: 'PW812606',
+    sparkPlugCode: 'BKR6EGP / ZFR6F-11',
+    batterySize: 'NS60L / DIN55L',
+    keywords: ['saga', 'persona', 'iriz', 'proton', 'campro', 'blm', 'flx'],
+    compatibleSkus: ['PW811577', 'PF-201', 'PW812606', '5W-30', '10W-40', 'NS60L'],
+  },
+  {
+    id: 'fit-x50-x70',
+    modelName: 'Proton X50 / X70 (Turbo)',
+    engineCode: '1.5 TGDi / 1.8 TDGi',
+    engineOilGrade: '0W-20 / 5W-30 API SP (Wajib Turbo)',
+    oilCapacityL: '4.5L–5.6L',
+    oilFilterCode: '8889187185 / PF-205',
+    airFilterCode: '8888557941',
+    sparkPlugCode: 'ILKAR7J7G (Iridium)',
+    batterySize: 'DIN55L / DIN65 AGM',
+    keywords: ['x50', 'x70', 'tgdi', 'turbo', 'proton'],
+    compatibleSkus: ['8889187185', 'PF-205', '8888557941', '0W-20', '5W-30', 'DIN65'],
+  },
+  {
+    id: 'fit-city-vios',
+    modelName: 'Honda City / Jazz / Toyota Vios 1.5',
+    engineCode: 'L15Z / 2NR-FE',
+    engineOilGrade: '0W-20 / 5W-30 Synthetic',
+    oilCapacityL: '3.7L–4.0L',
+    oilFilterCode: '15400-RAF-T01 / 90915-YZZE1',
+    airFilterCode: '17220-55A-Z01',
+    sparkPlugCode: 'IZFR6K11S / SC20HR11',
+    batterySize: 'NS40ZL / NS60L',
+    keywords: ['honda', 'city', 'jazz', 'toyota', 'vios', 'yaris'],
+    compatibleSkus: ['15400-RAF-T01', '90915-YZZE1', '17220-55A-Z01', '0W-20', 'NS40ZL'],
+  },
+];
+
+export const DEFAULT_FRIDAY_BREAK = {
+  enabled: true,
+  startTime: '12:45',
+  endTime: '14:45',
+  blockCashierCheckout: true,
+  fridayAfternoonShiftStart: '13:00',
+  operatingHoursLabel: '10:00 - 22:00 (Jumaat Rehat 12:45 - 14:45 · ~82 jam/minggu)',
+  weeklyHoursEstimate: 82,
+};
+
+export const DEFAULT_PUBLIC_SITE = {
+  enabled: true,
+  siteName: 'Pusat Servis, Cuci Kereta & Roadtax Sungai Bertih',
+  tagline: 'Tempahan cuci kereta, bengkel 45-titik pemeriksaan, pembaharuan roadtax/Puspakom & rak snek Teega.',
+  locationLabel: 'Sungai Bertih, Klang, Selangor',
+  whatsappPhone: '60123456789',
+  telegramHandle: '',
+  operatingHoursText: 'Setiap hari 10:00 pagi – 10:00 malam (Jumaat rehat solat Jumaat 12:45 – 14:45)',
+  carwashSpotlight: 'Snow Wash + Vacuum · Gambar 4 sisi sebelum mula kerja · Siap hantar kunci dalam bakul kaunter · Kad setia cuci percuma.',
+  workshopSpotlight: 'Pemeriksaan Foreman 45-Titik · Sedia semakan Puspakom 21-Titik · Padanan minyak enjin & alat ganti ikut model tepat.',
+  teegaSpotlight: 'Snek Teega House of Snack (Harga Semenanjung RM & Sabah/Sarawak RM SS) · Pertanyaan ejen & konsainan.',
+};
+
 /**
  * Starter multi-tier group layout:
  * - default: Neutral Group HQ & Management Office (Boss + Human Admin + AI)
@@ -1063,10 +1439,11 @@ export function createStarterGroupOrganization(): Record<string, BusinessOSState
   autoMoto.parentWorkspaceId = 'sub-auto';
   autoMoto.allowedModules = ['A', 'B', 'D', 'F'];
 
-  const autoWash = createBlueprintState('carwash-detailing');
+  const autoWash = createBlueprintState('carwash-roadtax-cafe');
+  autoWash.businessName = 'One-Stop Carwash, Roadtax & Kafe';
   autoWash.tier = 'division';
   autoWash.parentWorkspaceId = 'sub-auto';
-  autoWash.allowedModules = ['A', 'B', 'C', 'E'];
+  autoWash.allowedModules = ALL_MODULE_CODES;
 
   const health = createBlueprintState('clinic-wellness');
   health.tier = 'subsidiary';
@@ -1101,10 +1478,19 @@ export function normalizeBusinessOS(raw: Partial<BusinessOSState> | null | undef
     return {
       ...fallback,
       kioskPunchCode: fallback.kioskPunchCode || '4821',
+      commissionEnabled: fallback.commissionEnabled ?? false,
+      staffDiscountPct: fallback.staffDiscountPct ?? 10,
+      fridayBreak: fallback.fridayBreak || DEFAULT_FRIDAY_BREAK,
+      publicSite: fallback.publicSite || { ...DEFAULT_PUBLIC_SITE, siteName: fallback.businessName },
       staff: enrichStaffDefaults(fallback.staff),
       complianceItems: buildStarterComplianceItems(fallback.industryId),
       attendanceLogs: fallback.attendanceLogs || [],
       leaveRequests: fallback.leaveRequests || [],
+      medicalClaims: fallback.medicalClaims || [],
+      pettyCashVouchers: fallback.pettyCashVouchers || [],
+      washKeys: fallback.washKeys || [],
+      inspections: fallback.inspections || [],
+      partFitments: DEFAULT_PART_FITMENTS,
       letters: fallback.letters || [],
       workChat: buildStarterWorkChat(fallback.businessName),
     };
@@ -1114,6 +1500,18 @@ export function normalizeBusinessOS(raw: Partial<BusinessOSState> | null | undef
     : [];
 
   const resolvedIndustry = raw.industryId || fallback.industryId;
+  const nowMs = Date.now();
+  const safeWashKeys = Array.isArray(raw.washKeys)
+    ? raw.washKeys.map((wk) => ({
+        ...wk,
+        photos: Array.isArray(wk.photos)
+          ? wk.photos.filter((p) => {
+              const exp = Date.parse(p.expiresAt);
+              return Number.isNaN(exp) || exp > nowMs;
+            })
+          : [],
+      }))
+    : [];
 
   return {
     ...fallback,
@@ -1123,6 +1521,13 @@ export function normalizeBusinessOS(raw: Partial<BusinessOSState> | null | undef
     allowedModules: rawModules.length > 0 ? rawModules : fallback.allowedModules || ALL_MODULE_CODES,
     allowPayrollInHr: typeof raw.allowPayrollInHr === 'boolean' ? raw.allowPayrollInHr : fallback.allowPayrollInHr ?? true,
     kioskPunchCode: raw.kioskPunchCode || fallback.kioskPunchCode || '4821',
+    commissionEnabled: typeof raw.commissionEnabled === 'boolean' ? raw.commissionEnabled : fallback.commissionEnabled ?? false,
+    staffDiscountPct: typeof raw.staffDiscountPct === 'number' ? raw.staffDiscountPct : fallback.staffDiscountPct ?? 10,
+    fridayBreak: raw.fridayBreak ? { ...DEFAULT_FRIDAY_BREAK, ...raw.fridayBreak } : fallback.fridayBreak || DEFAULT_FRIDAY_BREAK,
+    publicSite: raw.publicSite
+      ? { ...DEFAULT_PUBLIC_SITE, ...raw.publicSite }
+      : fallback.publicSite || { ...DEFAULT_PUBLIC_SITE, siteName: raw.businessName || fallback.businessName },
+    whatsappBusinessPhone: typeof raw.whatsappBusinessPhone === 'string' ? raw.whatsappBusinessPhone : DEFAULT_PUBLIC_SITE.whatsappPhone,
     catalog: Array.isArray(raw.catalog) ? raw.catalog : fallback.catalog,
     stock: Array.isArray(raw.stock) ? raw.stock : fallback.stock,
     vendors: Array.isArray(raw.vendors) ? raw.vendors : fallback.vendors,
@@ -1140,7 +1545,13 @@ export function normalizeBusinessOS(raw: Partial<BusinessOSState> | null | undef
     auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : fallback.auditLogs,
     attendanceLogs: Array.isArray(raw.attendanceLogs) ? raw.attendanceLogs : [],
     leaveRequests: Array.isArray(raw.leaveRequests) ? raw.leaveRequests : [],
+    medicalClaims: Array.isArray(raw.medicalClaims) ? raw.medicalClaims : [],
+    pettyCashVouchers: Array.isArray(raw.pettyCashVouchers) ? raw.pettyCashVouchers : [],
+    washKeys: safeWashKeys,
+    inspections: Array.isArray(raw.inspections) ? raw.inspections : [],
+    partFitments: Array.isArray(raw.partFitments) && raw.partFitments.length > 0 ? raw.partFitments : DEFAULT_PART_FITMENTS,
     letters: Array.isArray(raw.letters) ? raw.letters : [],
+    workChatGroups: Array.isArray(raw.workChatGroups) ? raw.workChatGroups.slice(0, 50) : [],
     workChat:
       Array.isArray(raw.workChat) && raw.workChat.length > 0
         ? raw.workChat.slice(0, 120)
@@ -1156,5 +1567,33 @@ export function normalizeBusinessOS(raw: Partial<BusinessOSState> | null | undef
       return [...existing, ...appDefaults];
     })(),
     taxRatePct: typeof raw.taxRatePct === 'number' ? raw.taxRatePct : 0,
+    unitCodePrefix:
+      typeof raw.unitCodePrefix === 'string' && raw.unitCodePrefix.trim()
+        ? raw.unitCodePrefix.trim().toUpperCase()
+        : deriveUnitCodePrefix(raw.businessName || fallback.businessName, resolvedIndustry),
+    taskSequenceCounter:
+      typeof raw.taskSequenceCounter === 'number'
+        ? raw.taskSequenceCounter
+        : Array.isArray(raw.tasks)
+        ? raw.tasks.length
+        : fallback.tasks.length,
+    requireGeoPhotoAttendance:
+      typeof raw.requireGeoPhotoAttendance === 'boolean' ? raw.requireGeoPhotoAttendance : false,
+    moneyAccounts:
+      Array.isArray(raw.moneyAccounts) && raw.moneyAccounts.length > 0
+        ? raw.moneyAccounts
+        : DEFAULT_MONEY_ACCOUNTS,
+    pocketLedger: Array.isArray(raw.pocketLedger) ? raw.pocketLedger : [],
+    teamInboxThreads: Array.isArray(raw.teamInboxThreads) ? raw.teamInboxThreads.slice(0, 80) : [],
+    automationRules:
+      Array.isArray(raw.automationRules) && raw.automationRules.length > 0
+        ? raw.automationRules
+        : DEFAULT_AUTOMATION_RULES,
+    webhookConfig: raw.webhookConfig
+      ? { ...DEFAULT_WEBHOOK_CONFIG, ...raw.webhookConfig }
+      : { ...DEFAULT_WEBHOOK_CONFIG },
+    stockReorders: Array.isArray(raw.stockReorders) ? raw.stockReorders.slice(0, 100) : [],
+    vehicleProfiles: Array.isArray(raw.vehicleProfiles) ? raw.vehicleProfiles.slice(0, 120) : [],
+    onlineBiz: raw.onlineBiz,
   };
 }

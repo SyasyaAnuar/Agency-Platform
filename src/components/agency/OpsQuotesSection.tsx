@@ -29,6 +29,7 @@ interface OpsQuotesSectionProps {
   posRefCode: string;
   canKeyInSale?: boolean;
   canEditPrice?: boolean;
+  isOwnerSession?: boolean;
   onUpdateState: (patch: Partial<BusinessOSState>, toast?: string) => Promise<void>;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
@@ -45,6 +46,7 @@ export const OpsQuotesSection: React.FC<OpsQuotesSectionProps> = ({
   posRefCode,
   canKeyInSale = true,
   canEditPrice = true,
+  isOwnerSession = true,
   onUpdateState,
   onNotify,
   onError,
@@ -529,15 +531,17 @@ export const OpsQuotesSection: React.FC<OpsQuotesSectionProps> = ({
                 >
                   {isMs ? 'Lihat' : 'View'}
                 </button>
-                <button
-                  type="button"
-                  disabled={draftingId === d.id}
-                  onClick={() => void handleDraftWhatsapp(d)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium min-h-[34px] whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  <span>{draftingId === d.id ? '...' : 'AI WhatsApp'}</span>
-                </button>
+                {isOwnerSession && (
+                  <button
+                    type="button"
+                    disabled={draftingId === d.id}
+                    onClick={() => void handleDraftWhatsapp(d)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium min-h-[34px] whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                    <span>{draftingId === d.id ? '...' : 'AI WhatsApp'}</span>
+                  </button>
+                )}
                 {d.docType === 'quote' && (
                   <button
                     type="button"

@@ -113,7 +113,12 @@ export const WorkspaceAdminView: React.FC = () => {
     try {
       await connectWorkspace();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Workspace sign-in cancelled.');
+      const msg = err instanceof Error ? err.message : 'Google Workspace sign-in cancelled.';
+      setError(
+        language === 'ms'
+          ? `Sambungan Google Workspace (Gmail/Drive/Calendar) gagal: ${msg}. Nota: Log masuk utama aplikasi di bar atas kini boleh guna mana-mana e-mel, manakala sambungan Gmail/Drive hanya untuk e-mel Test User selagi OAuth belum disahkan Google.`
+          : msg
+      );
     }
   };
 

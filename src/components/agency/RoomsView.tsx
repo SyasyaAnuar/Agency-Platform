@@ -48,6 +48,9 @@ export const RoomsView: React.FC = () => {
     addRoomMessage,
     saveAgentRun,
     language,
+    isOwnerSession,
+    loggedInStaff,
+    workspacesById,
   } = useAgency();
 
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -71,6 +74,7 @@ export const RoomsView: React.FC = () => {
     'delivery-risk-lead',
   ]);
   const [formUseWorkspace, setFormUseWorkspace] = useState(false);
+  const [formInvitedStaffCodes, setFormInvitedStaffCodes] = useState<string[]>([]);
   const [savingRoom, setSavingRoom] = useState(false);
   const [agentSearch, setAgentSearch] = useState('');
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
@@ -87,17 +91,53 @@ export const RoomsView: React.FC = () => {
     return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
   }, []);
 
+  const visibleRooms = useMemo(() => {
+    if (isOwnerSession) return discussionRooms;
+    const staffCode = (loggedInStaff?.staffCode || '').trim().toUpperCase();
+    if (!staffCode) return [];
+    return discussionRooms.filter((r) =>
+      (r.invitedStaffCodes || []).some((c) => c.trim().toUpperCase() === staffCode)
+    );
+  }, [discussionRooms, isOwnerSession, loggedInStaff?.staffCode]);
+
+  const invitableStaffOptions = useMemo(() => {
+    const list: Array<{
+      code: string;
+      name: string;
+      role: string;
+      unitName: string;
+      isManager: boolean;
+    }> = [];
+    const seen = new Set<string>();
+    Object.values(workspacesById).forEach((ws) => {
+      (ws.staff || []).forEach((st) => {
+        if (st.employmentStatus === 'Resigned') return;
+        const code = (st.staffCode || '').trim().toUpperCase();
+        if (!code || seen.has(code)) return;
+        seen.add(code);
+        list.push({
+          code,
+          name: st.name,
+          role: st.role,
+          unitName: ws.businessName,
+          isManager: Boolean(st.isManager || /pengurus|manager|supervisor|doktor|ketua/i.test(st.role)),
+        });
+      });
+    });
+    return list.sort((a, b) => Number(b.isManager) - Number(a.isManager) || a.name.localeCompare(b.name));
+  }, [workspacesById]);
+
   useEffect(() => {
-    if (!activeRoomId && discussionRooms.length > 0) {
-      setActiveRoomId(discussionRooms[0].id);
-    } else if (activeRoomId && !discussionRooms.some((r) => r.id === activeRoomId)) {
-      setActiveRoomId(discussionRooms[0]?.id || null);
+    if (!activeRoomId && visibleRooms.length > 0) {
+      setActiveRoomId(visibleRooms[0].id);
+    } else if (activeRoomId && !visibleRooms.some((r) => r.id === activeRoomId)) {
+      setActiveRoomId(visibleRooms[0]?.id || null);
     }
-  }, [activeRoomId, discussionRooms]);
+  }, [activeRoomId, visibleRooms]);
 
   const activeRoom = useMemo(
-    () => discussionRooms.find((r) => r.id === activeRoomId) || null,
-    [activeRoomId, discussionRooms]
+    () => visibleRooms.find((r) => r.id === activeRoomId) || null,
+    [activeRoomId, visibleRooms]
   );
 
   const activeMessages: RoomMessage[] = useMemo(
@@ -151,6 +191,7 @@ export const RoomsView: React.FC = () => {
     setFormContext('');
     setFormAgentIds(['product-strategist', 'frontend-wizard', 'delivery-risk-lead']);
     setFormUseWorkspace(Boolean(workspaceToken));
+    setFormInvitedStaffCodes([]);
     setAgentSearch('');
     setModalOpen(true);
   };
@@ -161,8 +202,16 @@ export const RoomsView: React.FC = () => {
     setFormContext(room.projectContext);
     setFormAgentIds(room.agentIds);
     setFormUseWorkspace(room.useWorkspaceContext);
+    setFormInvitedStaffCodes(room.invitedStaffCodes || []);
     setAgentSearch('');
     setModalOpen(true);
+  };
+
+  const toggleFormStaffCode = (code: string) => {
+    const clean = code.trim().toUpperCase();
+    setFormInvitedStaffCodes((prev) =>
+      prev.includes(clean) ? prev.filter((c) => c !== clean) : prev.length >= 25 ? prev : [...prev, clean]
+    );
   };
 
   const toggleFormAgent = (agentId: string) => {
@@ -177,7 +226,7 @@ export const RoomsView: React.FC = () => {
 
   const handleSaveRoomModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTitle.trim() || formAgentIds.length === 0 || savingRoom) return;
+    if (!isOwnerSession || !formTitle.trim() || formAgentIds.length === 0 || savingRoom) return;
     setSavingRoom(true);
     setError(null);
     try {
@@ -187,6 +236,7 @@ export const RoomsView: React.FC = () => {
           projectContext: formContext.trim(),
           agentIds: formAgentIds,
           useWorkspaceContext: formUseWorkspace,
+          invitedStaffCodes: formInvitedStaffCodes,
         });
       } else {
         const created = await createDiscussionRoom({
@@ -194,6 +244,7 @@ export const RoomsView: React.FC = () => {
           projectContext: formContext.trim(),
           agentIds: formAgentIds,
           useWorkspaceContext: formUseWorkspace,
+          invitedStaffCodes: formInvitedStaffCodes,
         });
         setActiveRoomId(created.id);
       }
@@ -266,7 +317,7 @@ export const RoomsView: React.FC = () => {
 
     try {
       let workspaceSummary = '';
-      if (activeRoom.useWorkspaceContext && workspaceToken) {
+      if (isOwnerSession && activeRoom.useWorkspaceContext && workspaceToken) {
         try {
           const ov = await fetchWorkspaceOverview(workspaceToken);
           workspaceSummary = [
@@ -279,10 +330,15 @@ export const RoomsView: React.FC = () => {
         }
       }
 
+      const senderName = loggedInStaff
+        ? `${loggedInStaff.name} (${loggedInStaff.staffCode || 'Staf'})`
+        : user?.displayName || (language === 'ms' ? 'Pemilik' : 'Owner');
+      const senderId = loggedInStaff?.staffCode || loggedInStaff?.id || user?.uid || 'owner';
+
       const ownerMsg = await addRoomMessage(activeRoom.id, {
         senderType: 'user',
-        senderId: user?.uid || 'owner',
-        senderName: user?.displayName || 'You',
+        senderId,
+        senderName,
         content: promptText,
       });
 
@@ -352,45 +408,63 @@ export const RoomsView: React.FC = () => {
             {language === 'ms' ? 'Bilik Perbincangan AI' : 'AI Discussion Rooms'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            {language === 'ms'
-              ? 'Cipta bilik berasingan untuk setiap projek atau masalah perniagaan supaya beberapa pakar AI dapat berbincang bersama.'
-              : 'Create separate rooms for different projects or business problems where invited specialists collaborate in the same thread.'}
+            {isOwnerSession
+              ? language === 'ms'
+                ? 'Cipta bilik berasingan untuk projek syarikat & jemput Pengurus/Staf tertentu menyertai perbincangan bersama pakar AI.'
+                : 'Create separate rooms for business projects and invite specific Managers/Staff to collaborate with AI specialists.'
+              : language === 'ms'
+              ? 'Anda dijemput oleh Pemilik untuk berbincang dalam bilik projek ini bersama pakar AI.'
+              : 'You were invited by the Owner to collaborate with AI specialists inside these rooms.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors min-h-[44px] whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{language === 'ms' ? 'Bilik Projek Baru' : 'New Project Room'}</span>
-        </button>
+        {isOwnerSession && (
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{language === 'ms' ? 'Bilik Projek Baru' : 'New Project Room'}</span>
+          </button>
+        )}
       </div>
 
-      {discussionRooms.length === 0 ? (
+      {visibleRooms.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
           <div className="mx-auto w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center">
             <Users className="w-5 h-5" />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-              {language === 'ms' ? 'Mulakan bilik pelbagai ejen pertama anda' : 'Start your first multi-agent room'}
+              {isOwnerSession
+                ? language === 'ms'
+                  ? 'Mulakan bilik pelbagai ejen pertama anda'
+                  : 'Start your first multi-agent room'
+                : language === 'ms'
+                ? 'Tiada jemputan bilik AI buat masa ini'
+                : 'No invited AI rooms at the moment'}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {language === 'ms'
-                ? 'Jemput 2–6 pakar AI (seperti Strategi Produk, Pembangun Web, dan Pengurus Kewangan) ke dalam satu bilik khas untuk projek anda.'
-                : 'Invite 2–6 specialists (such as Product Strategist, Frontend Wizard, and Pricing Strategist) into a persistent room for a specific project or problem.'}
+              {isOwnerSession
+                ? language === 'ms'
+                  ? 'Jemput pakar AI dan pilih Pengurus atau Staf tertentu (jika perlu) ke dalam satu bilik khas untuk projek anda.'
+                  : 'Invite AI specialists and optional Managers/Staff into a persistent room for a project.'
+                : language === 'ms'
+                ? 'Hanya staf atau pengurus yang dijemput secara khusus oleh Pemilik akan nampak bilik perbincangan AI di sini.'
+                : 'Only staff or managers explicitly invited by the Owner can access AI discussion rooms.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white min-h-[44px]"
-          >
-            <MessageSquarePlus className="w-4 h-4" />
-            <span>Create Discussion Room</span>
-          </button>
+          {isOwnerSession && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white min-h-[44px]"
+            >
+              <MessageSquarePlus className="w-4 h-4" />
+              <span>{language === 'ms' ? 'Cipta Bilik AI' : 'Create Discussion Room'}</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
@@ -398,12 +472,12 @@ export const RoomsView: React.FC = () => {
           <aside className="hidden lg:flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden max-h-[calc(100vh-13rem)] sticky top-20">
             <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Project Rooms
+                {language === 'ms' ? 'Bilik Projek' : 'Project Rooms'}
               </span>
-              <span className="text-xs font-mono text-slate-400 tabular-nums">{discussionRooms.length}</span>
+              <span className="text-xs font-mono text-slate-400 tabular-nums">{visibleRooms.length}</span>
             </div>
             <div className="overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
-              {discussionRooms.map((room) => {
+              {visibleRooms.map((room) => {
                 const selected = room.id === activeRoom?.id;
                 return (
                   <button
@@ -428,8 +502,10 @@ export const RoomsView: React.FC = () => {
                       {room.title}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {room.agentIds.length} specialists
-                      {room.useWorkspaceContext ? ' · Workspace linked' : ''}
+                      {room.agentIds.length} AI
+                      {(room.invitedStaffCodes?.length || 0) > 0
+                        ? ` · ${room.invitedStaffCodes?.length} ${language === 'ms' ? 'staf dijemput' : 'staff invited'}`
+                        : ''}
                     </div>
                   </button>
                 );
@@ -451,7 +527,7 @@ export const RoomsView: React.FC = () => {
                   }}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100 min-h-[44px]"
                 >
-                  {discussionRooms.map((r) => (
+                  {visibleRooms.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.title} ({r.agentIds.length} AI)
                     </option>
@@ -464,7 +540,16 @@ export const RoomsView: React.FC = () => {
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span>{participatingAgents.length} specialists in room</span>
-                    {activeRoom.useWorkspaceContext && (
+                    {(activeRoom.invitedStaffCodes?.length || 0) > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                          {language === 'ms' ? 'Staf Dijemput' : 'Invited'}:{' '}
+                          {activeRoom.invitedStaffCodes?.join(', ')}
+                        </span>
+                      </>
+                    )}
+                    {isOwnerSession && activeRoom.useWorkspaceContext && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -486,44 +571,46 @@ export const RoomsView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {activeRoom.useWorkspaceContext && !workspaceToken && user && (
+                {isOwnerSession && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {activeRoom.useWorkspaceContext && !workspaceToken && user && (
+                      <button
+                        type="button"
+                        onClick={() => void connectWorkspace()}
+                        className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-xs font-medium text-blue-700 dark:text-blue-300 min-h-[40px]"
+                      >
+                        Connect Workspace
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => void connectWorkspace()}
-                      className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-xs font-medium text-blue-700 dark:text-blue-300 min-h-[40px]"
+                      onClick={() => openEditModal(activeRoom)}
+                      aria-label="Edit room"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px]"
                     >
-                      Connect Workspace
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(activeRoom)}
-                    aria-label="Edit room"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px]"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-                  {confirmDeleteRoomId === activeRoom.id ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteRoom(activeRoom.id)}
-                      className="rounded-lg bg-red-600 hover:bg-red-700 px-3 py-2 text-xs font-semibold text-white min-h-[40px]"
-                    >
-                      Confirm Delete
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteRoomId(activeRoom.id)}
-                      aria-label="Delete room"
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-500 hover:text-red-600 hover:border-red-300 min-h-[40px] min-w-[40px]"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                    {confirmDeleteRoomId === activeRoom.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRoom(activeRoom.id)}
+                        className="rounded-lg bg-red-600 hover:bg-red-700 px-3 py-2 text-xs font-semibold text-white min-h-[40px]"
+                      >
+                        Confirm Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteRoomId(activeRoom.id)}
+                        aria-label="Delete room"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-500 hover:text-red-600 hover:border-red-300 min-h-[40px] min-w-[40px]"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Message Feed */}
@@ -573,24 +660,26 @@ export const RoomsView: React.FC = () => {
                           <MarkdownBlock content={msg.content} />
 
                           <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleSaveMessage(msg)}
-                              disabled={Boolean(savedIds[msg.id])}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 min-h-[36px] disabled:opacity-60"
-                            >
-                              {savedIds[msg.id] ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                  <span>Saved</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Bookmark className="w-3.5 h-3.5" />
-                                  <span>Save</span>
-                                </>
-                              )}
-                            </button>
+                            {isOwnerSession && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveMessage(msg)}
+                                disabled={Boolean(savedIds[msg.id])}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 min-h-[36px] disabled:opacity-60"
+                              >
+                                {savedIds[msg.id] ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Saved</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Bookmark className="w-3.5 h-3.5" />
+                                    <span>Save</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
 
                             <button
                               type="button"
@@ -823,6 +912,57 @@ export const RoomsView: React.FC = () => {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Invite Staff / Industry Managers (Exception for Owner) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {language === 'ms'
+                      ? `Jemput Pengurus / Staf ke Grup AI (${formInvitedStaffCodes.length} dipilih)`
+                      : `Invite Managers / Staff to AI Room (${formInvitedStaffCodes.length} selected)`}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {language === 'ms'
+                    ? 'Hanya staf atau pengurus industri yang ditanda di sini akan nampak bilik AI ini dalam akaun mereka.'
+                    : 'Only staff or managers checked here will be able to see and chat in this AI room.'}
+                </p>
+                {invitableStaffOptions.length === 0 ? (
+                  <div className="text-[11px] text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-2.5">
+                    {language === 'ms'
+                      ? 'Tiada profil staf aktif ditemui dalam unit operasi.'
+                      : 'No active staff profiles configured in operations yet.'}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                    {invitableStaffOptions.map((st) => {
+                      const checked = formInvitedStaffCodes.includes(st.code);
+                      return (
+                        <button
+                          key={st.code}
+                          type="button"
+                          onClick={() => toggleFormStaffCode(st.code)}
+                          className={`text-left rounded-xl border px-3 py-2 transition-colors ${
+                            checked
+                              ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30'
+                              : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {st.name} ({st.code})
+                            </span>
+                            {checked && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {st.role} · {st.unitName}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">

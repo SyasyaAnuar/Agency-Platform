@@ -24,6 +24,7 @@ interface OpsComplianceHubProps {
   businessOS: BusinessOSState;
   language: AppLanguage;
   today: string;
+  isOwnerSession?: boolean;
   onUpdateState: (patch: Partial<BusinessOSState>, toast?: string) => Promise<void>;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
@@ -45,6 +46,7 @@ export const OpsComplianceHub: React.FC<OpsComplianceHubProps> = ({
   businessOS,
   language,
   today,
+  isOwnerSession = true,
   onUpdateState,
   onNotify,
   onError,
@@ -318,61 +320,65 @@ export const OpsComplianceHub: React.FC<OpsComplianceHubProps> = ({
         </div>
       )}
 
-      {/* AI Compliance Readiness Auditor */}
-      <div className="flex flex-col sm:flex-row gap-2">
-        <input
-          type="text"
-          value={auditFocus}
-          onChange={(e) => setAuditFocus(e.target.value)}
-          placeholder={
-            isMs
-              ? 'Skop audit khas (pilihan, cth: "Kilang gudang 2 tingkat" atau "Nilai keselamatan & PDPA binaan app ini")'
-              : 'Optional custom audit scope (e.g., "2-storey warehouse" or "Evaluate this app build security & PDPA")'
-          }
-          className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs min-h-[40px]"
-        />
-        <button
-          type="button"
-          disabled={auditing}
-          onClick={() => {
-            const selfBuildPrompt = isMs
-              ? 'Nilai keselamatan, senibina sistem, kawalan akses RBAC, pengasingan data pelanggan, PDPA 2010, terma perkhidmatan SaaS & pematuhan undang-undang untuk binaan aplikasi saya sendiri sebelum dilancarkan atau dijual kepada klien.'
-              : 'Evaluate security, software architecture, RBAC role isolation, customer data separation, PDPA privacy law, SaaS terms & legal compliance of my own app build before launch or resale.';
-            setAuditFocus(selfBuildPrompt);
-            void handleRunAiAudit(selfBuildPrompt);
-          }}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-100 px-3.5 py-2 text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0"
-        >
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span>{isMs ? 'Nilai Binaan App Sendiri' : 'Audit My Own Build'}</span>
-        </button>
-        <button
-          type="button"
-          disabled={auditing}
-          onClick={() => void handleRunAiAudit()}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2 text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>
-            {auditing
-              ? isMs
-                ? 'Mengaudit...'
-                : 'Auditing...'
-              : isMs
-              ? 'AI Semak Syarat Sijil'
-              : 'AI Audit Requirements'}
-          </span>
-        </button>
-      </div>
-
-      {businessOS.lastComplianceAuditNote && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 text-xs">
-          <div className="font-semibold text-slate-700 dark:text-slate-200">
-            {isMs ? 'Laporan Audit AI Terkini' : 'Latest AI Compliance Assessment'}
+      {/* AI Compliance Readiness Auditor (Owner Only) */}
+      {isOwnerSession && (
+        <>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={auditFocus}
+              onChange={(e) => setAuditFocus(e.target.value)}
+              placeholder={
+                isMs
+                  ? 'Skop audit khas (pilihan, cth: "Kilang gudang 2 tingkat" atau "Nilai keselamatan & PDPA binaan app ini")'
+                  : 'Optional custom audit scope (e.g., "2-storey warehouse" or "Evaluate this app build security & PDPA")'
+              }
+              className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs min-h-[40px]"
+            />
+            <button
+              type="button"
+              disabled={auditing}
+              onClick={() => {
+                const selfBuildPrompt = isMs
+                  ? 'Nilai keselamatan, senibina sistem, kawalan akses RBAC, pengasingan data pelanggan, PDPA 2010, terma perkhidmatan SaaS & pematuhan undang-undang untuk binaan aplikasi saya sendiri sebelum dilancarkan atau dijual kepada klien.'
+                  : 'Evaluate security, software architecture, RBAC role isolation, customer data separation, PDPA privacy law, SaaS terms & legal compliance of my own app build before launch or resale.';
+                setAuditFocus(selfBuildPrompt);
+                void handleRunAiAudit(selfBuildPrompt);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-100 px-3.5 py-2 text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{isMs ? 'Nilai Binaan App Sendiri' : 'Audit My Own Build'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={auditing}
+              onClick={() => void handleRunAiAudit()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2 text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {auditing
+                  ? isMs
+                    ? 'Mengaudit...'
+                    : 'Auditing...'
+                  : isMs
+                  ? 'AI Semak Syarat Sijil'
+                  : 'AI Audit Requirements'}
+              </span>
+            </button>
           </div>
-          <MarkdownBlock content={businessOS.lastComplianceAuditNote} />
-        </div>
+
+          {businessOS.lastComplianceAuditNote && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 text-xs">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">
+                {isMs ? 'Laporan Audit AI Terkini' : 'Latest AI Compliance Assessment'}
+              </div>
+              <MarkdownBlock content={businessOS.lastComplianceAuditNote} />
+            </div>
+          )}
+        </>
       )}
 
       {/* Standard Filter Tabs */}

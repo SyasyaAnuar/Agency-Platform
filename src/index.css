@@ -1,22 +1,82 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --wl-canvas: #faf9fc;
+  --wl-surface: #ffffff;
+  --wl-surface-soft: #f4f2f8;
+  --wl-border: #e8e5f1;
+  --wl-accent: #5b52ec;
+  --wl-accent-soft: #efedff;
+  --wl-blush-soft: #fdf2f6;
+}
+
+.dark {
+  --wl-canvas: #121218;
+  --wl-surface: #191922;
+  --wl-surface-soft: #21212d;
+  --wl-border: #2a2a38;
+  --wl-accent: #7c75ff;
+  --wl-accent-soft: #25224a;
+  --wl-blush-soft: #2c1d28;
+}
+
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    max-width: 100%;
+    overscroll-behavior-x: none;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--wl-canvas);
   }
 
-  h1, h2, h3, .font-display {
-    font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;
   }
 
-  code, pre, .font-mono {
+  code,
+  pre,
+  .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.boutique-card {
+  background-color: var(--wl-surface);
+  border: 1px solid var(--wl-border);
+  box-shadow: 0 2px 14px -4px rgba(34, 28, 72, 0.05);
+}
+
+.dark .boutique-card {
+  box-shadow: 0 4px 18px -6px rgba(0, 0, 0, 0.35);
 }
 
 .font-arabic {
@@ -25,7 +85,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

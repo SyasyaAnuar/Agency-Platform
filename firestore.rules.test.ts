@@ -12,4 +12,10 @@ export const DIRTY_DOZEN_PAYLOADS = [
   { name: 'resource_poisoning', path: '/users/userA/discussionRooms/r1', data: { projectContextLength: 10000 } },
   { name: 'invalid_sender_type', path: '/users/userA/discussionRooms/r1/messages/m1', data: { senderType: 'system-admin' } },
   { name: 'blind_collection_list', path: '/users/userA/discussionRooms', auth: { uid: 'userB', email_verified: true } },
+  { name: 'uninvited_org_member_join', path: '/orgs/org1/members/userC', auth: { uid: 'userC', email_verified: true, email: 'intruder@example.com' }, data: { role: 'owner' } },
+  { name: 'counter_sequence_decrement', path: '/orgs/org1/counters/cnt1', auth: { uid: 'userB', email_verified: true }, data: { seq: 1 } },
+  { name: 'staff_role_escalation', path: '/orgs/org1/members/userB', auth: { uid: 'userB', email_verified: true }, data: { role: 'admin' } },
+  { name: 'staff_member_email_tampering', path: '/orgs/org1', auth: { uid: 'userB', email_verified: true }, data: { memberEmails: ['rogue@example.com'] } },
+  { name: 'resigned_staff_read_after_removal', path: '/orgs/org1/events/e1', auth: { uid: 'exStaff', email_verified: true, email: 'ex@example.com' } },
+  { name: 'uninvited_chat_message_send', path: '/orgs/org1/chatMessages/msg1', auth: { uid: 'outsider', email_verified: true, email: 'outsider@example.com' }, data: { text: 'spoof' } },
 ];

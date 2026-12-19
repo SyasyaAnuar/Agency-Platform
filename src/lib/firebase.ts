@@ -1,5 +1,12 @@
 import { FirebaseError, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import {
   doc,
   Firestore,
@@ -44,13 +51,38 @@ export const db: Firestore = createFirestoreClient();
 export const auth = getAuth(app);
 export const firebaseProjectId = firebaseConfig.projectId;
 
-export const googleProvider = new GoogleAuthProvider();
-WORKSPACE_SCOPES.forEach((scope) => {
-  googleProvider.addScope(scope);
-});
-googleProvider.setCustomParameters({
+// Basic Firebase Auth provider for ANY Google account (owner, admin, or staff) — no restricted Workspace scopes
+export const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({
   prompt: 'select_account',
 });
+
+// Extended Google Workspace OAuth provider (Gmail, Calendar, Drive, Sheets, Tasks) used ONLY when explicitly connecting Pejabat Workspace
+export const workspaceGoogleProvider = new GoogleAuthProvider();
+WORKSPACE_SCOPES.forEach((scope) => {
+  workspaceGoogleProvider.addScope(scope);
+});
+workspaceGoogleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+export const googleProvider = basicGoogleProvider;
+
+export async function ensureAuthPersistence(): Promise<void> {
+  try {
+    await setPersistence(auth, indexedDBLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      try {
+        await setPersistence(auth, browserSessionPersistence);
+      } catch {
+        // Fallback to default in-memory persistence if browser blocks all storage
+      }
+    }
+  }
+}
 
 // Google Workspace OAuth access token is intentionally kept in memory ONLY (never localStorage/sessionStorage).
 let cachedWorkspaceToken: string | null = null;

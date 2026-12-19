@@ -33,7 +33,16 @@ const PLATFORM_LABELS: Record<ChannelPlatform, string> = {
 };
 
 export const ChannelsInboxView: React.FC = () => {
-  const { user, signInWithGoogle, getAuthIdToken, allAgents, language } = useAgency();
+  const {
+    user,
+    authLoading,
+    authError,
+    signInWithGoogle,
+    signInWithGoogleRedirect,
+    getAuthIdToken,
+    allAgents,
+    language,
+  } = useAgency();
 
   const [subView, setSubView] = useState<'inbox' | 'setup'>('inbox');
   const [platformFilter, setPlatformFilter] = useState<'all' | ChannelPlatform>('all');
@@ -249,13 +258,33 @@ export const ChannelsInboxView: React.FC = () => {
               ? 'Log masuk dengan Google supaya hanya anda boleh menyunting arahan bot, melihat mesej pelanggan dan menyalin pautan webhook peribadi.'
               : 'Sign in with Google so only you can edit bot instructions, view customer messages, and copy your personal webhook links.'}
           </p>
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle()}
-            className="rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-3 text-sm font-semibold text-white min-h-[44px]"
-          >
-            {language === 'ms' ? 'Log masuk dengan Google' : 'Sign in with Google'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={() => void signInWithGoogle()}
+              className="rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 px-5 py-3 text-sm font-semibold text-white min-h-[44px]"
+            >
+              {authLoading
+                ? language === 'ms'
+                  ? 'Sedang log masuk...'
+                  : 'Signing in...'
+                : language === 'ms'
+                ? 'Log masuk dengan Google'
+                : 'Sign in with Google'}
+            </button>
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={() => void signInWithGoogleRedirect()}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[44px]"
+            >
+              {language === 'ms' ? 'Mod Redirect (PWA / Telefon)' : 'Redirect Mode (PWA / Mobile)'}
+            </button>
+          </div>
+          {authError && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">{authError}</p>
+          )}
         </div>
       </div>
     );

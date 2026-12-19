@@ -24,7 +24,9 @@ export const SavedView: React.FC<SavedViewProps> = ({
     customAgents,
     deleteAgentRun,
     deleteCustomAgent,
+    authLoading,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signOutUser,
   } = useAgency();
 
@@ -103,13 +105,24 @@ export const SavedView: React.FC<SavedViewProps> = ({
               Sign Out
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => void signInWithGoogle()}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[44px]"
-            >
-              Sign in with Google
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void signInWithGoogle()}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[44px] disabled:opacity-60"
+              >
+                {authLoading ? 'Signing in...' : 'Sign in with Google'}
+              </button>
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void signInWithGoogleRedirect()}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[44px] disabled:opacity-60"
+              >
+                Redirect
+              </button>
+            </div>
           )}
         </div>
       </section>

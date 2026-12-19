@@ -11,22 +11,31 @@ export const SQUAD_PRESETS: SquadPreset[] = [
       'We are building an offline-capable field inspection app for technicians using mid-range Android phones with one hand. Design the architecture, thumb-zone UI, and flag launch risks.',
   },
   {
+    id: 'executive-zero-human-squad',
+    name: 'Executive 1-Person Command Squad',
+    summary: 'Chief of Staff coordinates today\'s brief, Media & Marketing prepares the full promo pack, and Finance guards cashflow.',
+    targetUseCase: 'Boss daily command & lean operations',
+    agentIds: ['chief-of-staff-agent', 'media-marketing-agent', 'finance-billing-agent'],
+    sampleBrief:
+      'Give me today\'s lean operations plan: key cash priorities, one full social media promo pack (caption, poster, 9:16 video script & voiceover), and follow-up actions for pending quotes.',
+  },
+  {
     id: 'zero-to-one-product',
     name: 'Zero-to-One Product Squad',
-    summary: 'Scope a crisp 1-page PRD, build the responsive UI blueprint, and write high-converting launch copy.',
+    summary: 'Scope a crisp 1-page PRD, build the responsive UI blueprint, and produce the complete media launch pack.',
     targetUseCase: 'New SaaS features & solo founder launches',
-    agentIds: ['product-strategist', 'frontend-wizard', 'launch-copywriter'],
+    agentIds: ['product-strategist', 'frontend-wizard', 'media-marketing-agent'],
     sampleBrief:
       'A lightweight client portal where freelancers share milestone links and clients approve deliverables in two taps from WhatsApp on mobile.',
   },
   {
     id: 'growth-community-squad',
-    name: 'Organic Growth & Community Squad',
-    summary: 'Find an underserved positioning wedge, draft an authentic Reddit post, and turn it into an 8-slide carousel.',
-    targetUseCase: 'Bootstrapped launches & organic distribution',
-    agentIds: ['competitive-analyst', 'reddit-community-ninja', 'carousel-growth-engine'],
+    name: 'Full Media, Sales & Reviews Squad',
+    summary: 'One Media & Marketing agent builds content + video + hooks, Sales follows up leads, and Reviews captures 5-star proof.',
+    targetUseCase: 'Lead generation, follow-ups & reputation',
+    agentIds: ['media-marketing-agent', 'sales-followup-agent', 'reviews-agent'],
     sampleBrief:
-      'We built an AI agency pocket workbench that runs specialized expert agents directly on Android and desktop without needing a CLI.',
+      'We launched a scan-plate service counter that cuts wait times in half. Prepare the complete promo pack, lead follow-up messages, and post-job review request.',
   },
   {
     id: 'hardening-audit-squad',

@@ -32,7 +32,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 't
         onClick={handleAction}
         className={
           variant === 'toolbar'
-            ? 'inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[44px]'
+            ? 'inline-flex items-center gap-1.5 rounded-xl border border-[#E5E2EE] dark:border-[#2C2C3A] bg-white dark:bg-[#191922] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#F5F3FA] dark:hover:bg-[#232330] transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px]'
             : 'inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 min-h-[44px]'
         }
       >

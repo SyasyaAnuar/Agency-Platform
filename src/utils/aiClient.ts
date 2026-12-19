@@ -303,15 +303,44 @@ export async function generateIndustryBlueprint(
   });
 }
 
+export interface GeneratedSocialCampaignBundle {
+  title: string;
+  caption: string;
+  hashtags: string;
+  posterSpec: {
+    badgeText: string;
+    headline: string;
+    subheadline: string;
+    priceTag: string;
+    ctaText: string;
+    footerContact: string;
+    bullets: string[];
+    theme: 'ocean-blue' | 'emerald-fresh' | 'sunset-promo' | 'midnight-gold' | 'crimson-urgent';
+    motif: 'carwash' | 'workshop' | 'clinic' | 'food' | 'promo' | 'service';
+    aspectRatio: '9:16' | '1:1' | '4:5' | '16:9';
+  };
+  videoScenes: Array<{
+    id: string;
+    label: string;
+    headline: string;
+    subtext: string;
+    highlightBadge?: string;
+    durationSec: number;
+  }>;
+  voiceoverScript: string;
+}
+
 export async function generateSocialCampaignPost(params: {
   businessName: string;
   industrySubtitle: string;
   platform: string;
   topic: string;
   catalogHighlights: string;
+  contactInfo?: string;
+  preferredAspect?: '9:16' | '1:1' | '4:5' | '16:9';
   language: 'ms' | 'en';
-}): Promise<{ title: string; caption: string; hashtags: string }> {
-  return postJson<{ title: string; caption: string; hashtags: string }>('/api/ops/generate-social-post', params);
+}): Promise<GeneratedSocialCampaignBundle> {
+  return postJson<GeneratedSocialCampaignBundle>('/api/ops/generate-social-post', params);
 }
 
 export async function draftJobOrInvoiceWhatsapp(params: {
@@ -368,3 +397,263 @@ export async function runComplianceAudit(params: {
   return postJson<OpsComplianceAuditResult>('/api/ops/audit-compliance', params);
 }
 
+// ============================================================================
+// Public Customer Website & MyKad / VIN Gemini OCR Helpers
+// ============================================================================
+export interface PublicSiteFetchResponse {
+  config: {
+    enabled: boolean;
+    siteName: string;
+    tagline: string;
+    locationLabel: string;
+    whatsappPhone: string;
+    telegramHandle: string;
+    operatingHoursText: string;
+    carwashSpotlight: string;
+    workshopSpotlight: string;
+    teegaSpotlight: string;
+  };
+  matches: Array<{
+    ticketNo: string;
+    plateOrRef: string;
+    serviceRequested: string;
+    stage: string;
+    updatedAt: string;
+  }>;
+}
+
+export async function fetchPublicSite(queryStr?: string): Promise<PublicSiteFetchResponse> {
+  const qs = queryStr ? `?q=${encodeURIComponent(queryStr)}` : '';
+  return requestJson<PublicSiteFetchResponse>(`/api/public/site${qs}`);
+}
+
+export async function submitPublicSiteBooking(payload: {
+  unitSlug: 'carwash-roadtax' | 'workshop' | 'teega';
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  plateOrRef: string;
+  serviceRequested: string;
+  preferredDateTime: string;
+  notes: string;
+}): Promise<{
+  ok: boolean;
+  booking: { id: string; bookingNo: string; customerEmail?: string };
+  confirmationSubject?: string;
+  confirmationEmailText?: string;
+}> {
+  return postJson('/api/public/booking', payload);
+}
+
+export async function syncPublicSiteConfig(
+  idToken: string,
+  payload: {
+    config: PublicSiteFetchResponse['config'];
+    tickets: Array<{
+      ticketNo: string;
+      plateOrRef: string;
+      serviceRequested: string;
+      stage: string;
+      updatedAt: string;
+    }>;
+  }
+): Promise<void> {
+  await postJson('/api/public/site/sync-config', payload, idToken);
+}
+
+export async function fetchPublicSiteBookings(idToken: string): Promise<{
+  bookings: Array<{
+    id: string;
+    bookingNo: string;
+    unitSlug: 'carwash-roadtax' | 'workshop' | 'teega';
+    customerName: string;
+    customerPhone: string;
+    customerEmail?: string;
+    plateOrRef: string;
+    serviceRequested: string;
+    preferredDateTime: string;
+    notes: string;
+    status: 'pending-owner-approval' | 'approved' | 'rejected';
+    createdAt: string;
+  }>;
+}> {
+  return requestJson('/api/public/bookings', {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+}
+
+export async function decidePublicSiteBooking(
+  idToken: string,
+  bookingId: string,
+  decision: 'approved' | 'rejected'
+): Promise<void> {
+  await postJson(`/api/public/bookings/${encodeURIComponent(bookingId)}/decision`, { decision }, idToken);
+}
+
+export async function scanIcOrVinWithAi(params: {
+  imageBase64: string;
+  mimeType: string;
+  scanMode: 'mykad' | 'vin';
+}): Promise<{
+  fullName: string;
+  icNumber: string;
+  address: string;
+  plateNo: string;
+  vinChassis: string;
+  confidenceNote: string;
+}> {
+  return postJson('/api/ops/scan-ic-vin', params);
+}
+
+export async function verifyProofPhotoWithAi(params: {
+  imageBase64: string;
+  mimeType: string;
+  contextType: 'attendance' | 'task';
+  label: string;
+  gpsSummary?: string;
+  language: 'ms' | 'en';
+}): Promise<{ status: 'Verified' | 'Flagged'; reason: string }> {
+  return postJson('/api/ops/verify-proof-photo', params);
+}
+
+export interface QueuedTeamInboxEvent {
+  id: string;
+  unitId: string;
+  customerName: string;
+  customerPhone: string;
+  companyName?: string;
+  referenceCode?: string;
+  channel: 'whatsapp' | 'whatsapp-call' | 'public-web' | 'walkin';
+  text: string;
+  callDurationSec?: number;
+  receivedAt: string;
+}
+
+export async function fetchTeamInboxWebhookEvents(unitId: string): Promise<QueuedTeamInboxEvent[]> {
+  const res = await requestJson<{ events: QueuedTeamInboxEvent[] }>(
+    `/api/ops/team-inbox-events?unitId=${encodeURIComponent(unitId)}`
+  );
+  return Array.isArray(res.events) ? res.events : [];
+}
+
+export async function ackTeamInboxWebhookEvents(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await postJson('/api/ops/team-inbox-events/ack', { ids });
+}
+
+export async function dispatchAutomationWebhook(params: {
+  webhookUrl: string;
+  secret?: string;
+  eventName: string;
+  payload: Record<string, unknown>;
+}): Promise<{ ok: boolean; statusCode: number; responsePreview: string }> {
+  return postJson('/api/ops/webhook-dispatch', params);
+}
+
+export async function requestInboxAiAssist(params: {
+  businessName: string;
+  customerName: string;
+  referenceCode?: string;
+  conversationTranscript: string;
+  catalogSummary: string;
+  currency: string;
+  language: 'ms' | 'en';
+}): Promise<{
+  replyDraft: string;
+  callSummary: string;
+  suggestedDealStage: string;
+  suggestedQuoteTitle: string;
+  suggestedQuoteAmount: number;
+}> {
+  return postJson('/api/ops/inbox-ai-assist', params);
+}
+
+export async function scanVehiclePlateAndPhotoWithAi(params: {
+  imageBase64: string;
+  mimeType: string;
+}): Promise<{
+  plateNo: string;
+  makeModel: string;
+  vehicleColor: string;
+  conditionNote: string;
+}> {
+  return postJson('/api/ops/scan-vehicle', params);
+}
+
+export interface ScannedProductResult {
+  productName: string;
+  brand: string;
+  category: string;
+  skuCode: string;
+  barcode: string;
+  unit: string;
+  packSize: string;
+  batchNo: string;
+  expiryDate: string;
+  compatibleModels: string;
+  suggestedSupplier: string;
+  suggestedMinLevel: number;
+  detectedPrice: number;
+  descriptionNote: string;
+}
+
+export async function scanProductPhotoWithAi(params: {
+  imageBase64: string;
+  mimeType: string;
+  industryHint?: string;
+}): Promise<ScannedProductResult> {
+  return postJson('/api/ops/scan-product', params);
+}
+
+export interface OnlineBizRemixResult {
+  captionPost: string;
+  posterCopy: string;
+  videoScript916: string;
+  voiceoverScript: string;
+  replyPaymentScript: string;
+  objectionFaq: string;
+  paymentConfirmAndHqOrder: string;
+}
+
+export async function remixOnlineBizContentWithAi(params: {
+  brandName: string;
+  brandTone: string;
+  mode: string;
+  fulfillmentMode: string;
+  hqWebsiteUrl: string;
+  agentCode: string;
+  affiliateUrl: string;
+  rawMaterialText: string;
+  productFocus: string;
+  bankName: string;
+  accountNo: string;
+  accountHolder: string;
+  duitNowNote: string;
+  postageSm: number;
+  postageSs: number;
+  imageBase64?: string;
+  mimeType?: string;
+  language: 'ms' | 'en';
+}): Promise<OnlineBizRemixResult> {
+  return postJson('/api/ops/online-biz-remix', params);
+}
+
+export interface HqUrlCheckResult {
+  url: string;
+  httpStatus: number;
+  pageTitle: string;
+  stockStatus: 'in-stock' | 'low-stock' | 'out-of-stock' | 'unknown';
+  stockSummary: string;
+  detectedPriceText: string;
+  extractedHighlights: string;
+  suggestedPostAngle: string;
+  checkedAt: string;
+}
+
+export async function checkHqUrlWithAi(params: {
+  url: string;
+  brandName?: string;
+  language: 'ms' | 'en';
+}): Promise<HqUrlCheckResult> {
+  return postJson('/api/ops/check-hq-url', params);
+}

@@ -3,6 +3,8 @@ import {
   ArrowRight,
   CalendarClock,
   ClipboardCopy,
+  FileEdit,
+  Lock,
   Search,
   Sparkles,
   UserCheck,
@@ -23,6 +25,9 @@ interface OpsJobsAndCrmTabProps {
   currency: string;
   today: string;
   canViewCustomerPhone?: boolean;
+  canEditClinicalOrJobNotes?: boolean;
+  isOwnerSession?: boolean;
+  actorName?: string;
   onUpdateState: (patch: Partial<BusinessOSState>, toast?: string) => Promise<void>;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
@@ -41,6 +46,9 @@ export const OpsJobsAndCrmTab: React.FC<OpsJobsAndCrmTabProps> = ({
   currency,
   today,
   canViewCustomerPhone = true,
+  canEditClinicalOrJobNotes = true,
+  isOwnerSession = true,
+  actorName = 'Staff',
   onUpdateState,
   onNotify,
   onError,
@@ -59,6 +67,8 @@ export const OpsJobsAndCrmTab: React.FC<OpsJobsAndCrmTabProps> = ({
   const [jobEst, setJobEst] = useState('');
   const [draftingJobId, setDraftingJobId] = useState<string | null>(null);
   const [readyDraft, setReadyDraft] = useState<{ ticket: string; text: string } | null>(null);
+  const [editingNoteJobId, setEditingNoteJobId] = useState<string | null>(null);
+  const [noteDraftText, setNoteDraftText] = useState('');
 
   const [crmSearch, setCrmSearch] = useState('');
   const [newCustName, setNewCustName] = useState('');
@@ -111,6 +121,7 @@ export const OpsJobsAndCrmTab: React.FC<OpsJobsAndCrmTabProps> = ({
   };
 
   const handleAdvanceStage = async (job: OpsJobBooking) => {
+    if (!canEditClinicalOrJobNotes) return;
     const idx = STAGE_ORDER.indexOf(job.stage);
     const nextStage = STAGE_ORDER[Math.min(STAGE_ORDER.length - 1, idx + 1)];
     if (nextStage === job.stage) return;
@@ -122,7 +133,31 @@ export const OpsJobsAndCrmTab: React.FC<OpsJobsAndCrmTabProps> = ({
     );
   };
 
+  const handleSaveClinicalNote = async (job: OpsJobBooking) => {
+    if (!canEditClinicalOrJobNotes) return;
+    const trimmed = noteDraftText.trim();
+    await onUpdateState(
+      {
+        jobs: jobs.map((j) =>
+          j.id === job.id
+            ? {
+                ...j,
+                clinicalNote: trimmed || undefined,
+                clinicalUpdatedBy: trimmed ? actorName : undefined,
+              }
+            : j
+        ),
+      },
+      isMs
+        ? `Nota / preskripsi ${job.ticketNo} dikemas kini.`
+        : `Clinical / job note for ${job.ticketNo} updated.`
+    );
+    setEditingNoteJobId(null);
+    setNoteDraftText('');
+  };
+
   const handleDraftJobReady = async (job: OpsJobBooking) => {
+    if (!isOwnerSession) return;
     setDraftingJobId(job.id);
     try {
       const msg = await draftJobOrInvoiceWhatsapp({
@@ -266,42 +301,140 @@ export const OpsJobsAndCrmTab: React.FC<OpsJobsAndCrmTabProps> = ({
               {isMs ? 'Tiada tempahan atau tiket kerja dalam peringkat ini.' : 'No bookings or tickets in this stage.'}
             </p>
           ) : (
-            filteredJobs.map((job) => (
-              <div key={job.id} className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {job.ticketNo} · {job.customerName} {job.referenceCode ? `(${job.referenceCode})` : ''} — {job.serviceTitle}
-                  </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                    {job.scheduledAt} · {isMs ? 'Staf' : 'Staff'}: {job.assignedStaff} · {isMs ? 'Peringkat' : 'Stage'}:{' '}
-                    <span className="font-semibold text-blue-600 dark:text-blue-400">{job.stage}</span> · {currency}{' '}
-                    {job.estimatedAmount.toFixed(2)}
-                  </div>
-                </div>
+            filteredJobs.map((job) => {
+              const isEditingThisNote = editingNoteJobId === job.id;
+              return (
+                <div key={job.id} className="py-3 space-y-2.5">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {job.ticketNo} · {job.customerName} {job.referenceCode ? `(${job.referenceCode})` : ''} — {job.serviceTitle}
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                        {job.scheduledAt} · {isMs ? 'Staf' : 'Staff'}: {job.assignedStaff} · {isMs ? 'Peringkat' : 'Stage'}:{' '}
+                        <span className="font-semibold text-blue-600 dark:text-blue-400">{job.stage}</span> · {currency}{' '}
+                        {job.estimatedAmount.toFixed(2)}
+                      </div>
+                    </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={draftingJobId === job.id}
-                    onClick={() => void handleDraftJobReady(job)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium min-h-[36px] whitespace-nowrap"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                    <span>{draftingJobId === job.id ? '...' : 'AI WhatsApp'}</span>
-                  </button>
-                  {job.stage !== 'Completed' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleAdvanceStage(job)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold min-h-[36px] whitespace-nowrap"
-                    >
-                      <span>{isMs ? 'Langkah Seterusnya' : 'Next Stage'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isOwnerSession && (
+                        <button
+                          type="button"
+                          disabled={draftingJobId === job.id}
+                          onClick={() => void handleDraftJobReady(job)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium min-h-[36px] whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{draftingJobId === job.id ? '...' : 'AI WhatsApp'}</span>
+                        </button>
+                      )}
+                      {canEditClinicalOrJobNotes ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditingThisNote) {
+                                setEditingNoteJobId(null);
+                                setNoteDraftText('');
+                              } else {
+                                setEditingNoteJobId(job.id);
+                                setNoteDraftText(job.clinicalNote || '');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium min-h-[36px] whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <FileEdit className="w-3.5 h-3.5 text-blue-600" />
+                            <span>
+                              {job.clinicalNote
+                                ? isMs
+                                  ? 'Ubah Preskripsi / Nota'
+                                  : 'Edit Note / Rx'
+                                : isMs
+                                ? '+ Preskripsi / Nota'
+                                : '+ Note / Rx'}
+                            </span>
+                          </button>
+                          {job.stage !== 'Completed' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdvanceStage(job)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold min-h-[36px] whitespace-nowrap"
+                            >
+                              <span>{isMs ? 'Langkah Seterusnya' : 'Next Stage'}</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-[11px] font-medium text-slate-500">
+                          <Lock className="w-3 h-3" />
+                          <span>
+                            {isMs
+                              ? 'Baca Sahaja · Hanya Doktor / Staf Dibenarkan boleh ubah'
+                              : 'Read Only · Doctor / Authorized role only'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {(job.clinicalNote || isEditingThisNote) && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          {isMs ? 'Preskripsi / Nota Klinikal / Rekod Kerja' : 'Prescription / Clinical / Job Note'}
+                        </span>
+                        {job.clinicalUpdatedBy && (
+                          <span className="font-mono">
+                            {isMs ? 'Dikemas kini oleh:' : 'Updated by:'} {job.clinicalUpdatedBy}
+                          </span>
+                        )}
+                      </div>
+
+                      {isEditingThisNote && canEditClinicalOrJobNotes ? (
+                        <div className="space-y-2">
+                          <textarea
+                            rows={2}
+                            value={noteDraftText}
+                            onChange={(e) => setNoteDraftText(e.target.value)}
+                            placeholder={
+                              isMs
+                                ? 'Masukkan preskripsi, dos ubat, atau nota kerja teknikal...'
+                                : 'Enter prescription, dosage, or technical job notes...'
+                            }
+                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveClinicalNote(job)}
+                              className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold"
+                            >
+                              {isMs ? 'Simpan Nota / Preskripsi' : 'Save Note / Rx'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteJobId(null);
+                                setNoteDraftText('');
+                              }}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
+                            >
+                              {isMs ? 'Batal' : 'Cancel'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                          {job.clinicalNote}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 

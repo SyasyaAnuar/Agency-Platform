@@ -134,7 +134,8 @@ service cloud.firestore {
           'ownerId', 'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'createdAt', 'updatedAt'
+          'ownerId', 'title', 'projectContext', 'agentIds', 'useWorkspaceContext',
+          'invitedStaffCodes', 'sharedOrgId', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isValidString(data.title, 1, 120)
@@ -146,6 +147,12 @@ service cloud.firestore {
         && data.agentIds[0].size() >= 1
         && data.agentIds[0].size() <= 100
         && data.useWorkspaceContext is bool
+        && (!('invitedStaffCodes' in data) || (
+          data.invitedStaffCodes is list
+          && data.invitedStaffCodes.size() <= 25
+          && (data.invitedStaffCodes.size() == 0 || (data.invitedStaffCodes[0] is string && data.invitedStaffCodes[0].size() <= 30))
+        ))
+        && (!('sharedOrgId' in data) || isValidString(data.sharedOrgId, 0, 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -248,7 +255,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'updatedAt'
+            'title', 'projectContext', 'agentIds', 'useWorkspaceContext',
+            'invitedStaffCodes', 'sharedOrgId', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(roomId) && isOwner(userId);
 
@@ -283,6 +291,443 @@ service cloud.firestore {
             'businessName', 'industryId', 'stateJson', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+      }
+    }
+
+    // Shared Multi-Staff Organization Helpers & Validators
+    function orgDocExists(orgId) {
+      return exists(/databases/$(database)/documents/orgs/$(orgId));
+    }
+
+    function getOrgData(orgId) {
+      return get(/databases/$(database)/documents/orgs/$(orgId)).data;
+    }
+
+    function isOrgOwner(orgId) {
+      return isVerified()
+        && orgDocExists(orgId)
+        && getOrgData(orgId).ownerUid == request.auth.uid;
+    }
+
+    function isOrgInvitedEmail(orgId) {
+      return isVerified()
+        && orgDocExists(orgId)
+        && request.auth.token.email is string
+        && request.auth.token.email in getOrgData(orgId).memberEmails;
+    }
+
+    function isOrgMember(orgId) {
+      return isVerified() && (
+        isOrgOwner(orgId)
+        || isOrgInvitedEmail(orgId)
+      );
+    }
+
+    function isOrgAdmin(orgId) {
+      return isVerified() && (
+        isOrgOwner(orgId)
+        || (
+          isOrgInvitedEmail(orgId)
+          && exists(/databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid))
+          && get(/databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.role in ['owner', 'admin']
+        )
+      );
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'memberEmails', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'memberEmails', 'createdAt', 'updatedAt'])
+        && isValidString(data.ownerUid, 1, 128)
+        && isValidString(data.name, 1, 120)
+        && data.memberEmails is list
+        && data.memberEmails.size() <= 25
+        && (data.memberEmails.size() == 0 || (data.memberEmails[0] is string && data.memberEmails[0].size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgMember(data, orgId, memberUid) {
+      return data.keys().hasAll([
+          'orgId', 'uid', 'email', 'displayName', 'role', 'linkedStaffId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'uid', 'email', 'displayName', 'role', 'linkedStaffId', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && data.uid == memberUid
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.displayName, 1, 100)
+        && data.role in ['owner', 'admin', 'staff']
+        && isValidString(data.linkedStaffId, 0, 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgUnitConfig(data, orgId) {
+      return data.keys().hasAll([
+          'orgId', 'ownerUid', 'businessName', 'industryId', 'currency',
+          'entityALabel', 'entityBLabel', 'recordCodeLabel', 'expiryCategoryLabel',
+          'fridayBreakStart', 'fridayBreakEnd', 'blockCashierOnFridayBreak',
+          'staffCount', 'activeWashKeysCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'ownerUid', 'businessName', 'industryId', 'currency',
+          'entityALabel', 'entityBLabel', 'recordCodeLabel', 'expiryCategoryLabel',
+          'fridayBreakStart', 'fridayBreakEnd', 'blockCashierOnFridayBreak',
+          'staffCount', 'activeWashKeysCount', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && isValidString(data.ownerUid, 1, 128)
+        && isValidString(data.businessName, 1, 120)
+        && isValidString(data.industryId, 1, 60)
+        && isValidString(data.currency, 1, 10)
+        && isValidString(data.entityALabel, 1, 80)
+        && isValidString(data.entityBLabel, 1, 80)
+        && isValidString(data.recordCodeLabel, 1, 80)
+        && isValidString(data.expiryCategoryLabel, 1, 80)
+        && isValidString(data.fridayBreakStart, 4, 5)
+        && isValidString(data.fridayBreakEnd, 4, 5)
+        && data.blockCashierOnFridayBreak is bool
+        && data.staffCount is number && data.staffCount >= 0 && data.staffCount <= 500
+        && data.activeWashKeysCount is number && data.activeWashKeysCount >= 0 && data.activeWashKeysCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgCounter(data, orgId) {
+      return data.keys().hasAll(['orgId', 'unitId', 'dateKey', 'seq', 'updatedAt'])
+        && data.keys().hasOnly(['orgId', 'unitId', 'dateKey', 'seq', 'updatedAt'])
+        && data.orgId == orgId
+        && isValidString(data.unitId, 1, 100)
+        && isValidString(data.dateKey, 8, 10)
+        && data.seq is number && data.seq >= 1 && data.seq <= 999999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgEvent(data, orgId) {
+      return data.keys().hasAll([
+          'orgId', 'unitId', 'createdByUid', 'createdByName', 'eventType',
+          'refNo', 'summary', 'amount', 'status', 'customerName', 'plateOrRef',
+          'workerNames', 'paymentSummary', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'unitId', 'createdByUid', 'createdByName', 'eventType',
+          'refNo', 'summary', 'amount', 'status', 'customerName', 'plateOrRef',
+          'workerNames', 'paymentSummary', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && isValidString(data.unitId, 1, 100)
+        && isValidString(data.createdByUid, 1, 128)
+        && isValidString(data.createdByName, 1, 100)
+        && data.eventType in ['sale', 'washKey', 'medicalClaim', 'pettyCash', 'job', 'approval']
+        && isValidString(data.refNo, 1, 80)
+        && isValidString(data.summary, 1, 500)
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+        && isValidString(data.status, 1, 60)
+        && isValidString(data.customerName, 0, 120)
+        && isValidString(data.plateOrRef, 0, 60)
+        && data.workerNames is list
+        && data.workerNames.size() <= 2
+        && (data.workerNames.size() == 0 || (data.workerNames[0] is string && data.workerNames[0].size() <= 80))
+        && isValidString(data.paymentSummary, 0, 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgChatGroup(data, orgId) {
+      return data.keys().hasAll([
+          'orgId', 'name', 'description', 'autoScope', 'divisionId', 'divisionName',
+          'industryId', 'memberStaffCodes', 'createdByUid', 'createdByName',
+          'createdByStaffCode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'name', 'description', 'autoScope', 'divisionId', 'divisionName',
+          'industryId', 'memberStaffCodes', 'createdByUid', 'createdByName',
+          'createdByStaffCode', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && isValidString(data.name, 1, 80)
+        && isValidString(data.description, 0, 200)
+        && data.autoScope in ['division', 'industry', 'all', 'custom']
+        && isValidString(data.divisionId, 0, 100)
+        && isValidString(data.divisionName, 0, 120)
+        && isValidString(data.industryId, 0, 60)
+        && data.memberStaffCodes is list
+        && data.memberStaffCodes.size() <= 50
+        && (data.memberStaffCodes.size() == 0 || (data.memberStaffCodes[0] is string && data.memberStaffCodes[0].size() <= 30))
+        && isValidString(data.createdByUid, 1, 128)
+        && isValidString(data.createdByName, 1, 100)
+        && isValidString(data.createdByStaffCode, 0, 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgChatMessage(data, orgId) {
+      return data.keys().hasAll([
+          'orgId', 'groupId', 'divisionId', 'divisionName', 'industryId',
+          'senderUid', 'senderStaffCode', 'senderName', 'senderRole', 'channel',
+          'text', 'refTag', 'escalatedToOwner', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'groupId', 'divisionId', 'divisionName', 'industryId',
+          'senderUid', 'senderStaffCode', 'senderName', 'senderRole', 'channel',
+          'text', 'refTag', 'escalatedToOwner', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && isValidString(data.groupId, 1, 100)
+        && isValidString(data.divisionId, 0, 100)
+        && isValidString(data.divisionName, 0, 120)
+        && isValidString(data.industryId, 0, 60)
+        && isValidString(data.senderUid, 1, 128)
+        && isValidString(data.senderStaffCode, 0, 30)
+        && isValidString(data.senderName, 1, 100)
+        && isValidString(data.senderRole, 1, 80)
+        && data.channel in ['Umum', 'Kerja / Servis', 'Stok & Harga', 'HR / Admin', 'Urgent Bos']
+        && isValidString(data.text, 1, 2000)
+        && isValidString(data.refTag, 0, 80)
+        && data.escalatedToOwner is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgAiRoom(data, orgId) {
+      return data.keys().hasAll([
+          'orgId', 'ownerUid', 'title', 'projectContext', 'agentIds',
+          'useWorkspaceContext', 'invitedStaffCodes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'ownerUid', 'title', 'projectContext', 'agentIds',
+          'useWorkspaceContext', 'invitedStaffCodes', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && isValidString(data.ownerUid, 1, 128)
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.projectContext, 0, 3000)
+        && data.agentIds is list
+        && data.agentIds.size() >= 1
+        && data.agentIds.size() <= 6
+        && data.agentIds[0] is string
+        && data.agentIds[0].size() >= 1
+        && data.agentIds[0].size() <= 100
+        && data.useWorkspaceContext is bool
+        && data.invitedStaffCodes is list
+        && data.invitedStaffCodes.size() <= 25
+        && (data.invitedStaffCodes.size() == 0 || (data.invitedStaffCodes[0] is string && data.invitedStaffCodes[0].size() <= 30))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgAiRoomMessage(data, orgId, roomId) {
+      return data.keys().hasAll([
+          'orgId', 'roomId', 'senderUid', 'senderType', 'senderId', 'senderName', 'content', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'roomId', 'senderUid', 'senderType', 'senderId', 'senderName', 'content', 'createdAt'
+        ])
+        && data.orgId == orgId
+        && data.roomId == roomId
+        && isValidString(data.senderUid, 1, 128)
+        && data.senderType in ['user', 'agent']
+        && isValidString(data.senderId, 1, 100)
+        && isValidString(data.senderName, 1, 100)
+        && isValidString(data.content, 1, 20000)
+        && data.createdAt is timestamp;
+    }
+
+    // Shared Multi-Staff Organizations
+    match /orgs/{orgId} {
+      allow get: if isValidId(orgId) && isOrgMember(orgId);
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid
+        || (request.auth.token.email is string && request.auth.token.email in resource.data.memberEmails)
+      );
+      allow create: if isValidId(orgId) && isVerified()
+        && isValidOrganization(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orgId) && isOrgAdmin(orgId)
+        && isValidOrganization(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOrgOwner(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberEmails', 'updatedAt']))
+          || incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(orgId) && isValidId(memberUid) && isOrgMember(orgId)
+          && (request.auth.uid == memberUid || isOrgAdmin(orgId));
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(memberUid) && isVerified()
+          && isValidOrgMember(incoming(), orgId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && orgDocExists(orgId)
+          && (
+            isOrgOwner(orgId)
+            || (isOrgAdmin(orgId) && incoming().role == 'staff')
+            || (request.auth.uid == memberUid && isOrgInvitedEmail(orgId) && incoming().role == 'staff')
+          );
+        allow update: if isValidId(orgId) && isValidId(memberUid) && isOrgMember(orgId)
+          && isValidOrgMember(incoming(), orgId, memberUid)
+          && incoming().orgId == existing().orgId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isOrgOwner(orgId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'linkedStaffId', 'displayName', 'updatedAt'])
+              && (memberUid == getOrgData(orgId).ownerUid || incoming().role in ['admin', 'staff'])
+            )
+            || (request.auth.uid == memberUid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'linkedStaffId', 'updatedAt']))
+          );
+        allow delete: if isValidId(orgId) && isValidId(memberUid)
+          && orgDocExists(orgId)
+          && memberUid != getOrgData(orgId).ownerUid
+          && (
+            isOrgOwner(orgId)
+            || (isOrgAdmin(orgId) && existing().role == 'staff')
+          );
+      }
+
+      match /units/{unitId} {
+        allow get: if isValidId(orgId) && isValidId(unitId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(unitId) && isOrgAdmin(orgId)
+          && isValidOrgUnitConfig(incoming(), orgId)
+          && incoming().ownerUid == getOrgData(orgId).ownerUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(unitId) && isOrgMember(orgId)
+          && isValidOrgUnitConfig(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'industryId', 'currency', 'entityALabel', 'entityBLabel',
+            'recordCodeLabel', 'expiryCategoryLabel', 'fridayBreakStart', 'fridayBreakEnd',
+            'blockCashierOnFridayBreak', 'staffCount', 'activeWashKeysCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(unitId) && isOrgOwner(orgId);
+      }
+
+      match /counters/{counterId} {
+        allow get: if isValidId(orgId) && isValidId(counterId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(counterId) && isOrgMember(orgId)
+          && isValidOrgCounter(incoming(), orgId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(counterId) && isOrgMember(orgId)
+          && isValidOrgCounter(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().unitId == existing().unitId
+          && incoming().dateKey == existing().dateKey
+          && incoming().seq == existing().seq + 1
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /events/{eventId} {
+        allow get: if isValidId(orgId) && isValidId(eventId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(eventId) && isOrgMember(orgId)
+          && isValidOrgEvent(incoming(), orgId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(eventId) && isOrgMember(orgId)
+          && isValidOrgEvent(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().unitId == existing().unitId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'summary', 'amount', 'status', 'customerName', 'plateOrRef',
+            'workerNames', 'paymentSummary', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(eventId) && isOrgAdmin(orgId);
+      }
+
+      match /chatGroups/{groupId} {
+        allow get: if isValidId(orgId) && isValidId(groupId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(groupId) && isOrgMember(orgId)
+          && isValidOrgChatGroup(incoming(), orgId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(groupId) && isOrgMember(orgId)
+          && (isOrgAdmin(orgId) || existing().createdByUid == request.auth.uid)
+          && isValidOrgChatGroup(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'autoScope', 'divisionId', 'divisionName',
+            'industryId', 'memberStaffCodes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(groupId) && isOrgAdmin(orgId);
+      }
+
+      match /chatMessages/{messageId} {
+        allow get: if isValidId(orgId) && isValidId(messageId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(messageId) && isOrgMember(orgId)
+          && isValidOrgChatMessage(incoming(), orgId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(messageId) && isOrgMember(orgId)
+          && isValidOrgChatMessage(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().groupId == existing().groupId
+          && incoming().senderUid == existing().senderUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['escalatedToOwner', 'updatedAt']);
+        allow delete: if isValidId(orgId) && isValidId(messageId) && isOrgAdmin(orgId);
+      }
+
+      match /aiRooms/{roomId} {
+        allow get: if isValidId(orgId) && isValidId(roomId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(roomId) && isOrgAdmin(orgId)
+          && isValidOrgAiRoom(incoming(), orgId)
+          && incoming().ownerUid == getOrgData(orgId).ownerUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(roomId) && isOrgAdmin(orgId)
+          && isValidOrgAiRoom(incoming(), orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'projectContext', 'agentIds', 'useWorkspaceContext', 'invitedStaffCodes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(roomId) && isOrgAdmin(orgId);
+
+        match /messages/{messageId} {
+          allow get: if isValidId(orgId) && isValidId(roomId) && isValidId(messageId) && isOrgMember(orgId);
+          allow list: if isValidId(orgId) && isValidId(roomId) && isOrgMember(orgId)
+            && resource.data.orgId == orgId
+            && resource.data.roomId == roomId;
+          allow create: if isValidId(orgId) && isValidId(roomId) && isValidId(messageId) && isOrgMember(orgId)
+            && isValidOrgAiRoomMessage(incoming(), orgId, roomId)
+            && incoming().senderUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/orgs/$(orgId)/aiRooms/$(roomId));
+          allow update: if false;
+          allow delete: if isValidId(orgId) && isValidId(roomId) && isValidId(messageId) && isOrgAdmin(orgId);
+        }
       }
     }
   }

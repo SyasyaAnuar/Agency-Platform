@@ -102,7 +102,7 @@
     },
     "DiscussionRoom": {
       "title": "DiscussionRoom",
-      "description": "Multi-agent project or problem discussion room with invited AI specialists.",
+      "description": "Multi-agent project or problem discussion room with invited AI specialists and optional invited manager staff IDs.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -110,6 +110,8 @@
         "projectContext": { "type": "string", "maxLength": 3000 },
         "agentIds": { "type": "array", "description": "1 to 6 invited specialist agent IDs." },
         "useWorkspaceContext": { "type": "boolean" },
+        "invitedStaffCodes": { "type": "array", "description": "Up to 25 invited Staff IDs (e.g. MGR-01) allowed into this AI chat." },
+        "sharedOrgId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -143,6 +145,245 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "businessName", "industryId", "stateJson", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Shared multi-staff organization workspace enabling concurrent sync across locations and devices.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberEmails": { "type": "array", "description": "Up to 25 invited staff emails." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "memberEmails", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "Verified staff or admin membership record within a shared organization.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["owner", "admin", "staff"] },
+        "linkedStaffId": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "uid", "email", "displayName", "role", "linkedStaffId", "createdAt", "updatedAt"]
+    },
+    "OrgUnitConfig": {
+      "title": "OrgUnitConfig",
+      "description": "Typed operational metadata and Friday break schedule synced across an organization unit.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "industryId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "entityALabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "entityBLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "recordCodeLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "expiryCategoryLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fridayBreakStart": { "type": "string", "minLength": 4, "maxLength": 5 },
+        "fridayBreakEnd": { "type": "string", "minLength": 4, "maxLength": 5 },
+        "blockCashierOnFridayBreak": { "type": "boolean" },
+        "staffCount": { "type": "number", "minimum": 0, "maximum": 500 },
+        "activeWashKeysCount": { "type": "number", "minimum": 0, "maximum": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orgId",
+        "ownerUid",
+        "businessName",
+        "industryId",
+        "currency",
+        "entityALabel",
+        "entityBLabel",
+        "recordCodeLabel",
+        "expiryCategoryLabel",
+        "fridayBreakStart",
+        "fridayBreakEnd",
+        "blockCashierOnFridayBreak",
+        "staffCount",
+        "activeWashKeysCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgCounter": {
+      "title": "OrgCounter",
+      "description": "Atomic daily receipt sequence counter preventing collisions between concurrent cashiers.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unitId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 10 },
+        "seq": { "type": "number", "minimum": 1, "maximum": 999999 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "unitId", "dateKey", "seq", "updatedAt"]
+    },
+    "OrgEvent": {
+      "title": "OrgEvent",
+      "description": "Real-time shared operational event synced across multi-staff devices.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unitId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "eventType": { "type": "string", "enum": ["sale", "washKey", "medicalClaim", "pettyCash", "job", "approval"] },
+        "refNo": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "amount": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "status": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "plateOrRef": { "type": "string", "maxLength": 60 },
+        "workerNames": { "type": "array", "description": "Up to 2 assigned worker names." },
+        "paymentSummary": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orgId",
+        "unitId",
+        "createdByUid",
+        "createdByName",
+        "eventType",
+        "refNo",
+        "summary",
+        "amount",
+        "status",
+        "customerName",
+        "plateOrRef",
+        "workerNames",
+        "paymentSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgChatGroup": {
+      "title": "OrgChatGroup",
+      "description": "In-app staff work chat group auto-joined by Staff ID, division, or industry without personal phone numbers.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "autoScope": { "type": "string", "enum": ["division", "industry", "all", "custom"] },
+        "divisionId": { "type": "string", "maxLength": 100 },
+        "divisionName": { "type": "string", "maxLength": 120 },
+        "industryId": { "type": "string", "maxLength": 60 },
+        "memberStaffCodes": { "type": "array", "description": "Up to 50 explicit Staff IDs (e.g. STF-01)." },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdByStaffCode": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orgId",
+        "name",
+        "description",
+        "autoScope",
+        "divisionId",
+        "divisionName",
+        "industryId",
+        "memberStaffCodes",
+        "createdByUid",
+        "createdByName",
+        "createdByStaffCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgChatMessage": {
+      "title": "OrgChatMessage",
+      "description": "Real-time in-app staff chat message identified by Staff ID inside a group or division channel.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "divisionId": { "type": "string", "maxLength": 100 },
+        "divisionName": { "type": "string", "maxLength": 120 },
+        "industryId": { "type": "string", "maxLength": 60 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderStaffCode": { "type": "string", "maxLength": 30 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "channel": { "type": "string", "enum": ["Umum", "Kerja / Servis", "Stok & Harga", "HR / Admin", "Urgent Bos"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "refTag": { "type": "string", "maxLength": 80 },
+        "escalatedToOwner": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orgId",
+        "groupId",
+        "divisionId",
+        "divisionName",
+        "industryId",
+        "senderUid",
+        "senderStaffCode",
+        "senderName",
+        "senderRole",
+        "channel",
+        "text",
+        "refTag",
+        "escalatedToOwner",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgAiRoom": {
+      "title": "OrgAiRoom",
+      "description": "Owner-created AI discussion room shared exclusively with invited managers/staff across organization devices.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "projectContext": { "type": "string", "maxLength": 3000 },
+        "agentIds": { "type": "array", "description": "1 to 6 invited AI specialist agent IDs." },
+        "useWorkspaceContext": { "type": "boolean" },
+        "invitedStaffCodes": { "type": "array", "description": "Up to 25 invited Staff IDs (e.g. MGR-01)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orgId",
+        "ownerUid",
+        "title",
+        "projectContext",
+        "agentIds",
+        "useWorkspaceContext",
+        "invitedStaffCodes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgAiRoomMessage": {
+      "title": "OrgAiRoomMessage",
+      "description": "Message inside a shared OrgAiRoom from owner, invited manager, or participating AI specialist.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderType": { "type": "string", "enum": ["user", "agent"] },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "roomId", "senderUid", "senderType", "senderId", "senderName", "content", "createdAt"]
     }
   },
   "firestore": {
@@ -169,6 +410,42 @@
     "/users/{userId}/businessWorkspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/BusinessWorkspace" },
       "description": "Multi-industry Business Operations OS workspace state synced per owner."
+    },
+    "/orgs/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Shared multi-staff organization workspace root."
+    },
+    "/orgs/{orgId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "Staff and admin membership roles inside a shared organization."
+    },
+    "/orgs/{orgId}/units/{unitId}": {
+      "schema": { "$ref": "#/entities/OrgUnitConfig" },
+      "description": "Typed unit operational settings synced across team devices."
+    },
+    "/orgs/{orgId}/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/OrgCounter" },
+      "description": "Atomic daily receipt sequence counters."
+    },
+    "/orgs/{orgId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/OrgEvent" },
+      "description": "Real-time shared operational events synced across cashiers, foremen, and owner."
+    },
+    "/orgs/{orgId}/chatGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/OrgChatGroup" },
+      "description": "In-app staff group chats auto-joined by Staff ID, division, or industry."
+    },
+    "/orgs/{orgId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/OrgChatMessage" },
+      "description": "Real-time in-app staff chat messages synced across devices."
+    },
+    "/orgs/{orgId}/aiRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/OrgAiRoom" },
+      "description": "AI discussion rooms shared by the Owner with explicitly invited Managers/Staff."
+    },
+    "/orgs/{orgId}/aiRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/OrgAiRoomMessage" },
+      "description": "Messages inside an invited Manager AI discussion room."
     }
   }
 }

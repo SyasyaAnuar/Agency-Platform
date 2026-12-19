@@ -21,3 +21,16 @@
 10. **String Resource Poisoning**: User A creates `/users/userA/discussionRooms/r1` with a 10,000-character `projectContext`.
 11. **Invalid Sender Type**: User A creates `/users/userA/discussionRooms/r1/messages/m1` with `senderType: "system-admin"`.
 12. **Blind Collection List**: User B runs list query on `/users/userA/discussionRooms` without owning `userA`.
+13. **Uninvited Org Join**: Non-member User C tries to create `/orgs/org1/members/userC` or read `/orgs/org1/events/e1`.
+14. **Counter Sequence Tampering**: Cashier tries to decrement or jump `/orgs/org1/counters/c1` `seq` instead of `existing().seq + 1`.
+15. **Staff Self-Promotion**: Staff member updates `/orgs/org1/members/userB` to set `role: "admin"` or `"owner"`.
+16. **Staff Email Tampering**: Non-admin staff tries to add or remove emails in `/orgs/org1.memberEmails` or delete `/orgs/org1/members/userC`.
+17. **Resigned Staff Access**: Removed employee whose email is no longer in `memberEmails` tries to read or write `/orgs/org1/events`.
+
+## 3. Shared Multi-Staff Organization Rules (`/orgs/{orgId}`)
+1. Non-owner membership requires a verified Google email actively listed in `memberEmails`; removing a resigned staff email revokes all Firestore access synchronously while preserving all historical operational records.
+2. Only the Organization Owner or an Owner-designated Admin can register (`memberEmails` add) or remove/delete (`memberEmails` remove + `/members` delete) staff accounts. Only the Owner can grant/revoke `'admin'` roles or delete `'admin'` accounts.
+3. Public customer website bookings do NOT write directly to Firestore; customers submit through Express API (`/api/public/booking`) and Owner/Admin approves inside the authenticated dashboard.
+4. Receipt sequence counters enforce monotonic `seq == existing().seq + 1` so concurrent cashiers never collide.
+5. In-app staff group chat (`/orgs/{orgId}/chatGroups` and `/chatMessages`) restricts read/write to verified active `isOrgMember(orgId)` users and deletes to `isOrgAdmin(orgId)`, identifying staff strictly by Staff ID (`senderStaffCode`) without exposing personal phone numbers.
+

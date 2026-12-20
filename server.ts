@@ -704,6 +704,53 @@ async function startServer() {
     })
   );
 
+  // ----------------------------------------------------------------------------
+  // Basic hardening: proxy-aware client IP, security headers, and a per-IP rate
+  // limit on the routes that spend Gemini quota. Webhooks are exempt because
+  // platforms (WhatsApp/Telegram/Messenger) retry and must never be throttled.
+  // ----------------------------------------------------------------------------
+  app.set('trust proxy', 1);
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  const RATE_WINDOW_MS = 60_000;
+  const RATE_MAX_PER_WINDOW = Number(process.env.API_RATE_LIMIT_PER_MIN || 30);
+  const rateHits = new Map<string, number[]>();
+  setInterval(() => {
+    const cutoff = Date.now() - RATE_WINDOW_MS;
+    for (const [key, hits] of rateHits) {
+      const recent = hits.filter((t) => t > cutoff);
+      if (recent.length === 0) rateHits.delete(key);
+      else rateHits.set(key, recent);
+    }
+  }, RATE_WINDOW_MS).unref();
+
+  app.use(['/api/ai', '/api/ops', '/api/workspace'], (req, res, next) => {
+    if (req.method !== 'POST') {
+      next();
+      return;
+    }
+    if (req.path.includes('/webhook')) {
+      next();
+      return;
+    }
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (rateHits.get(key) || []).filter((t) => t > now - RATE_WINDOW_MS);
+    if (recent.length >= RATE_MAX_PER_WINDOW) {
+      res.status(429).json({ error: 'Terlalu banyak permintaan. Sila cuba lagi sebentar. / Too many requests, please retry shortly.' });
+      return;
+    }
+    recent.push(now);
+    rateHits.set(key, recent);
+    next();
+  });
+
   // ============================================================================
   // 1. AI Agent Studio / Squads / Discussion Rooms Routes
   // ============================================================================

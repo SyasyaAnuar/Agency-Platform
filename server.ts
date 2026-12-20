@@ -751,6 +751,26 @@ async function startServer() {
     next();
   });
 
+  // AI and ops routes spend Gemini quota and touch business data: require a
+  // verified Firebase sign-in. Set API_ALLOW_ANON=1 only for a trusted kiosk
+  // deployment that cannot sign in with Google.
+  if (process.env.API_ALLOW_ANON !== '1') {
+    app.use(['/api/ai', '/api/ops'], (req: AuthedRequest, res: Response, next: NextFunction) => {
+      if (req.path.includes('/webhook')) {
+        next();
+        return;
+      }
+      const hasBearer = (req.headers.authorization || '').startsWith('Bearer ');
+      if (!hasBearer) {
+        res.status(401).json({
+          error: 'Sila log masuk dengan Google dahulu untuk guna ciri AI. / Please sign in with Google to use AI features.',
+        });
+        return;
+      }
+      void requireVerifiedFirebaseUser(req, res, next);
+    });
+  }
+
   // ============================================================================
   // 1. AI Agent Studio / Squads / Discussion Rooms Routes
   // ============================================================================

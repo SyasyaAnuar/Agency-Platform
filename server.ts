@@ -5,17 +5,20 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { flushServerStore, getStored, initServerStore, setStored } from './serverStore.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-4-hydrogen';
 
 // Load Firebase Project ID for verifying Firebase ID Tokens on /api/channels/* management routes
 let FIREBASE_PROJECT_ID = '';
+let FIREBASE_DATABASE_ID = '';
 try {
   const cfgPath = path.resolve(import.meta.dirname, 'firebase-applet-config.json');
   if (fs.existsSync(cfgPath)) {
     const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
     FIREBASE_PROJECT_ID = String(parsed.projectId || '').trim();
+    FIREBASE_DATABASE_ID = String((parsed as { firestoreDatabaseId?: string }).firestoreDatabaseId || '').trim();
   }
 } catch {
   FIREBASE_PROJECT_ID = '';
@@ -305,14 +308,7 @@ interface ChannelsStoreData {
 }
 
 const DATA_DIR = path.resolve(import.meta.dirname, 'data');
-const CHANNELS_STORE_PATH = path.resolve(DATA_DIR, 'channels.json');
-const PUBLIC_SITE_STORE_PATH = path.resolve(DATA_DIR, 'public_site.json');
-if (
-  !CHANNELS_STORE_PATH.startsWith(DATA_DIR + path.sep) ||
-  !PUBLIC_SITE_STORE_PATH.startsWith(DATA_DIR + path.sep)
-) {
-  throw new Error('Invalid store path.');
-}
+const STORE_KEYS = ['channels', 'public_site', 'team_inbox_events'];
 
 interface StoredPublicSiteConfig {
   enabled: boolean;
@@ -377,10 +373,10 @@ const DEFAULT_PUBLIC_SITE_STORE: PublicSiteStoreData = {
 
 function readPublicSiteStore(): PublicSiteStoreData {
   try {
-    if (!fs.existsSync(PUBLIC_SITE_STORE_PATH)) {
+    const parsed = getStored<Partial<PublicSiteStoreData>>('public_site');
+    if (!parsed) {
       return structuredClone(DEFAULT_PUBLIC_SITE_STORE);
     }
-    const parsed = JSON.parse(fs.readFileSync(PUBLIC_SITE_STORE_PATH, 'utf8')) as Partial<PublicSiteStoreData>;
     return {
       ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid : null,
       config: { ...DEFAULT_PUBLIC_SITE_STORE.config, ...(parsed.config || {}) },
@@ -393,16 +389,13 @@ function readPublicSiteStore(): PublicSiteStoreData {
 }
 
 function writePublicSiteStore(store: PublicSiteStoreData): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   const safeStore: PublicSiteStoreData = {
     ownerUid: store.ownerUid,
     config: store.config,
     bookings: store.bookings.slice(0, 120),
     tickets: store.tickets.slice(0, 120),
   };
-  fs.writeFileSync(PUBLIC_SITE_STORE_PATH, JSON.stringify(safeStore, null, 2), 'utf8');
+  setStored('public_site', safeStore);
 }
 
 const DEFAULT_CHANNELS_STORE: ChannelsStoreData = {
@@ -450,11 +443,10 @@ const DEFAULT_CHANNELS_STORE: ChannelsStoreData = {
 
 function readChannelsStore(): ChannelsStoreData {
   try {
-    if (!fs.existsSync(CHANNELS_STORE_PATH)) {
+    const parsed = getStored<Partial<ChannelsStoreData>>('channels');
+    if (!parsed) {
       return structuredClone(DEFAULT_CHANNELS_STORE);
     }
-    const raw = fs.readFileSync(CHANNELS_STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<ChannelsStoreData>;
     return {
       ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid : null,
       config: {
@@ -479,9 +471,6 @@ function readChannelsStore(): ChannelsStoreData {
 }
 
 function writeChannelsStore(store: ChannelsStoreData): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   const clamped: ChannelsStoreData = {
     ownerUid: store.ownerUid,
     config: store.config,
@@ -490,7 +479,7 @@ function writeChannelsStore(store: ChannelsStoreData): void {
       messages: t.messages.slice(-50),
     })),
   };
-  fs.writeFileSync(CHANNELS_STORE_PATH, JSON.stringify(clamped, null, 2), 'utf8');
+  setStored('channels', clamped);
 }
 
 function timingSafeEquals(a: string, b: string): boolean {
@@ -694,6 +683,17 @@ interface IncomingHistoryItem {
 }
 
 async function startServer() {
+  await initServerStore({
+    dataDir: DATA_DIR,
+    keys: STORE_KEYS,
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: FIREBASE_DATABASE_ID,
+  });
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      flushServerStore().finally(() => process.exit(0));
+    });
+  }
   const app = express();
   app.use(
     express.json({
@@ -3491,11 +3491,6 @@ ${pageSnippet}`,
   // ============================================================================
   // Shared Team Inbox Webhooks (Inbound n8n / WhatsApp / CRM Sync & AI Assist)
   // ============================================================================
-  const TEAM_INBOX_EVENTS_PATH = path.resolve(DATA_DIR, 'team_inbox_events.json');
-  if (!TEAM_INBOX_EVENTS_PATH.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Invalid team inbox events path.');
-  }
-
   interface QueuedTeamInboxEvent {
     id: string;
     unitId: string;
@@ -3511,8 +3506,7 @@ ${pageSnippet}`,
 
   function readTeamInboxEvents(): QueuedTeamInboxEvent[] {
     try {
-      if (!fs.existsSync(TEAM_INBOX_EVENTS_PATH)) return [];
-      const parsed = JSON.parse(fs.readFileSync(TEAM_INBOX_EVENTS_PATH, 'utf8'));
+      const parsed = getStored<unknown>('team_inbox_events');
       return Array.isArray(parsed) ? (parsed as QueuedTeamInboxEvent[]) : [];
     } catch {
       return [];
@@ -3520,10 +3514,7 @@ ${pageSnippet}`,
   }
 
   function writeTeamInboxEvents(events: QueuedTeamInboxEvent[]): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(TEAM_INBOX_EVENTS_PATH, JSON.stringify(events.slice(0, 150), null, 2), 'utf8');
+    setStored('team_inbox_events', events.slice(0, 150));
   }
 
   function isSafePublicWebhookUrl(rawUrl: string): boolean {

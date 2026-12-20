@@ -805,7 +805,9 @@ export const PersonalOnlineBizView: React.FC = () => {
               { key: 'reply', title: isMs ? 'Auto-Reply Pelanggan + Maklumat Bayaran Anda' : 'Closing Reply + Payment Info', icon: CheckCircle2, text: draft.replyPaymentScript },
               { key: 'faq', title: isMs ? 'Skrip Jawab Bantahan & FAQ' : 'Objection / FAQ Replies', icon: AlertTriangle, text: draft.objectionFaq },
               { key: 'hq', title: isMs ? 'Sahkan Bayaran Pelanggan & Borang Order HQ' : 'Payment Confirm & HQ Order Block', icon: Truck, text: draft.paymentConfirmAndHqOrder },
-            ];
+              { key: 'platforms', title: isMs ? 'Versi Ikut Platform (TikTok / IG / Marketplace / Shopee / Status WA)' : 'Per-Platform Versions', icon: ShoppingBag, text: draft.platformVariants || '' },
+              { key: 'comments', title: isMs ? 'Balas Komen & DM Pantas (Siap Salin)' : 'Quick Comment & DM Replies', icon: MessageCircle, text: draft.commentReplies || '' },
+            ].filter((b) => b.text.trim().length > 0);
             return (
               <div className="space-y-4">
                 {/* Built-in Poster PNG, Native Share & Publish Queue Toolbar */}

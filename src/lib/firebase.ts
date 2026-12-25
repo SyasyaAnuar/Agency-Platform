@@ -176,3 +176,37 @@ export async function testConnection(): Promise<void> {
 }
 
 void testConnection();
+
+/**
+ * Attach the signed-in user's Firebase ID token to calls to the protected
+ * /api/ai and /api/ops routes, so the server can verify who is asking.
+ * Calls that already set their own Authorization header (e.g. Google
+ * Workspace routes) are left untouched.
+ */
+export function installApiAuthFetch(): void {
+  if (typeof window === 'undefined' || (window as unknown as { __apiAuthFetch?: boolean }).__apiAuthFetch) {
+    return;
+  }
+  (window as unknown as { __apiAuthFetch?: boolean }).__apiAuthFetch = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    try {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(rawUrl, window.location.origin);
+      const isProtected =
+        url.origin === window.location.origin &&
+        (url.pathname.startsWith('/api/ai/') || url.pathname.startsWith('/api/ops/'));
+      if (isProtected && auth.currentUser) {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        if (!headers.has('Authorization')) {
+          headers.set('Authorization', `Bearer ${await auth.currentUser.getIdToken()}`);
+          return originalFetch(input, { ...init, headers });
+        }
+      }
+    } catch {
+      // fall through to the plain request; the server will answer 401 if needed
+    }
+    return originalFetch(input, init);
+  };
+}

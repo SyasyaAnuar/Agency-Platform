@@ -1,0 +1,23 @@
+# Render Blueprint: deploys the whole app (API + built front end) as one free web service.
+# Secrets are marked sync:false, so Render asks you for them in the dashboard
+# and they are never stored in this repo.
+services:
+  - type: web
+    name: wayline
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --legacy-peer-deps && npm run build
+    startCommand: npm run start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.18.0
+      - key: SERVER_STORE
+        value: firestore
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

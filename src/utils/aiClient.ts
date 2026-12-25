@@ -613,6 +613,8 @@ export interface OnlineBizRemixResult {
   replyPaymentScript: string;
   objectionFaq: string;
   paymentConfirmAndHqOrder: string;
+  platformVariants?: string;
+  commentReplies?: string;
 }
 
 export async function remixOnlineBizContentWithAi(params: {

@@ -5,17 +5,20 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { flushServerStore, getStored, initServerStore, setStored } from './serverStore.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-4-hydrogen';
 
 // Load Firebase Project ID for verifying Firebase ID Tokens on /api/channels/* management routes
 let FIREBASE_PROJECT_ID = '';
+let FIREBASE_DATABASE_ID = '';
 try {
   const cfgPath = path.resolve(import.meta.dirname, 'firebase-applet-config.json');
   if (fs.existsSync(cfgPath)) {
     const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
     FIREBASE_PROJECT_ID = String(parsed.projectId || '').trim();
+    FIREBASE_DATABASE_ID = String((parsed as { firestoreDatabaseId?: string }).firestoreDatabaseId || '').trim();
   }
 } catch {
   FIREBASE_PROJECT_ID = '';
@@ -305,14 +308,7 @@ interface ChannelsStoreData {
 }
 
 const DATA_DIR = path.resolve(import.meta.dirname, 'data');
-const CHANNELS_STORE_PATH = path.resolve(DATA_DIR, 'channels.json');
-const PUBLIC_SITE_STORE_PATH = path.resolve(DATA_DIR, 'public_site.json');
-if (
-  !CHANNELS_STORE_PATH.startsWith(DATA_DIR + path.sep) ||
-  !PUBLIC_SITE_STORE_PATH.startsWith(DATA_DIR + path.sep)
-) {
-  throw new Error('Invalid store path.');
-}
+const STORE_KEYS = ['channels', 'public_site', 'team_inbox_events'];
 
 interface StoredPublicSiteConfig {
   enabled: boolean;
@@ -377,10 +373,10 @@ const DEFAULT_PUBLIC_SITE_STORE: PublicSiteStoreData = {
 
 function readPublicSiteStore(): PublicSiteStoreData {
   try {
-    if (!fs.existsSync(PUBLIC_SITE_STORE_PATH)) {
+    const parsed = getStored<Partial<PublicSiteStoreData>>('public_site');
+    if (!parsed) {
       return structuredClone(DEFAULT_PUBLIC_SITE_STORE);
     }
-    const parsed = JSON.parse(fs.readFileSync(PUBLIC_SITE_STORE_PATH, 'utf8')) as Partial<PublicSiteStoreData>;
     return {
       ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid : null,
       config: { ...DEFAULT_PUBLIC_SITE_STORE.config, ...(parsed.config || {}) },
@@ -393,16 +389,13 @@ function readPublicSiteStore(): PublicSiteStoreData {
 }
 
 function writePublicSiteStore(store: PublicSiteStoreData): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   const safeStore: PublicSiteStoreData = {
     ownerUid: store.ownerUid,
     config: store.config,
     bookings: store.bookings.slice(0, 120),
     tickets: store.tickets.slice(0, 120),
   };
-  fs.writeFileSync(PUBLIC_SITE_STORE_PATH, JSON.stringify(safeStore, null, 2), 'utf8');
+  setStored('public_site', safeStore);
 }
 
 const DEFAULT_CHANNELS_STORE: ChannelsStoreData = {
@@ -450,11 +443,10 @@ const DEFAULT_CHANNELS_STORE: ChannelsStoreData = {
 
 function readChannelsStore(): ChannelsStoreData {
   try {
-    if (!fs.existsSync(CHANNELS_STORE_PATH)) {
+    const parsed = getStored<Partial<ChannelsStoreData>>('channels');
+    if (!parsed) {
       return structuredClone(DEFAULT_CHANNELS_STORE);
     }
-    const raw = fs.readFileSync(CHANNELS_STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<ChannelsStoreData>;
     return {
       ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid : null,
       config: {
@@ -479,9 +471,6 @@ function readChannelsStore(): ChannelsStoreData {
 }
 
 function writeChannelsStore(store: ChannelsStoreData): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   const clamped: ChannelsStoreData = {
     ownerUid: store.ownerUid,
     config: store.config,
@@ -490,7 +479,7 @@ function writeChannelsStore(store: ChannelsStoreData): void {
       messages: t.messages.slice(-50),
     })),
   };
-  fs.writeFileSync(CHANNELS_STORE_PATH, JSON.stringify(clamped, null, 2), 'utf8');
+  setStored('channels', clamped);
 }
 
 function timingSafeEquals(a: string, b: string): boolean {
@@ -694,7 +683,22 @@ interface IncomingHistoryItem {
 }
 
 async function startServer() {
+  await initServerStore({
+    dataDir: DATA_DIR,
+    keys: STORE_KEYS,
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: FIREBASE_DATABASE_ID,
+  });
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      flushServerStore().finally(() => process.exit(0));
+    });
+  }
   const app = express();
+  // Health check for the host (Render pings this) - no data, no auth.
+  app.get('/healthz', (_req, res) => {
+    res.json({ ok: true });
+  });
   app.use(
     express.json({
       limit: '2mb',
@@ -750,6 +754,26 @@ async function startServer() {
     rateHits.set(key, recent);
     next();
   });
+
+  // AI and ops routes spend Gemini quota and touch business data: require a
+  // verified Firebase sign-in. Set API_ALLOW_ANON=1 only for a trusted kiosk
+  // deployment that cannot sign in with Google.
+  if (process.env.API_ALLOW_ANON !== '1') {
+    app.use(['/api/ai', '/api/ops'], (req: AuthedRequest, res: Response, next: NextFunction) => {
+      if (req.path.includes('/webhook')) {
+        next();
+        return;
+      }
+      const hasBearer = (req.headers.authorization || '').startsWith('Bearer ');
+      if (!hasBearer) {
+        res.status(401).json({
+          error: 'Sila log masuk dengan Google dahulu untuk guna ciri AI. / Please sign in with Google to use AI features.',
+        });
+        return;
+      }
+      void requireVerifiedFirebaseUser(req, res, next);
+    });
+  }
 
   // ============================================================================
   // 1. AI Agent Studio / Squads / Discussion Rooms Routes
@@ -3244,7 +3268,9 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
 4. voiceoverScript: Natural spoken voiceover script timed to ~20 seconds, easy to read straight into a phone mic or TTS.
 5. replyPaymentScript: Ready-to-send PM / WhatsApp reply to close interested customers, clearly embedding the exact Payment / Bank / DuitNow details (or Affiliate Checkout link in affiliate mode) and asking for their Name, Phone, Address, and Payment Slip.
 6. objectionFaq: 3 crisp ready-to-copy replies for common objections (price, SM vs SS postage/delivery time, authenticity/halal/quality).
-7. paymentConfirmAndHqOrder: Two short templates separated clearly — (A) polite receipt confirmation to send to the customer after verifying payment, and (B) formatted HQ dropship order block to copy/paste directly into the HQ website/order form.`,
+7. paymentConfirmAndHqOrder: Two short templates separated clearly — (A) polite receipt confirmation to send to the customer after verifying payment, and (B) formatted HQ dropship order block to copy/paste directly into the HQ website/order form.
+8. platformVariants: Ready-to-paste versions for each place the owner sells, each under its own plain heading — TikTok Shop (short hook + CTA), Instagram (caption + hashtags), Facebook Marketplace (clear title + description, use [HARGA] and [LOKASI] placeholders if unknown), Shopee (title under 120 characters + description), WhatsApp Status (2-3 lines). Never invent prices, discounts, stock numbers or claims that are not in the material above.
+9. commentReplies: 6 short ready-to-copy replies for typical comments or DMs (e.g. "harga?", "ada stok?", "boleh COD?", "PM", "berapa lama sampai?", "halal ke?"). The owner is shy and replies in a friendly but brief tone; use placeholders like [HARGA] when a fact is unknown instead of guessing.`,
       });
 
       const ai = getAiClient();
@@ -3266,6 +3292,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
               replyPaymentScript: { type: 'string' },
               objectionFaq: { type: 'string' },
               paymentConfirmAndHqOrder: { type: 'string' },
+              platformVariants: { type: 'string' },
+              commentReplies: { type: 'string' },
             },
             required: [
               'captionPost',
@@ -3275,6 +3303,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
               'replyPaymentScript',
               'objectionFaq',
               'paymentConfirmAndHqOrder',
+              'platformVariants',
+              'commentReplies',
             ],
           },
         },
@@ -3289,6 +3319,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
         replyPaymentScript: String(parsed.replyPaymentScript || '').trim(),
         objectionFaq: String(parsed.objectionFaq || '').trim(),
         paymentConfirmAndHqOrder: String(parsed.paymentConfirmAndHqOrder || '').trim(),
+        platformVariants: String(parsed.platformVariants || '').trim(),
+        commentReplies: String(parsed.commentReplies || '').trim(),
       });
     } catch (err) {
       const info = formatGeminiError(err);
@@ -3471,11 +3503,6 @@ ${pageSnippet}`,
   // ============================================================================
   // Shared Team Inbox Webhooks (Inbound n8n / WhatsApp / CRM Sync & AI Assist)
   // ============================================================================
-  const TEAM_INBOX_EVENTS_PATH = path.resolve(DATA_DIR, 'team_inbox_events.json');
-  if (!TEAM_INBOX_EVENTS_PATH.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Invalid team inbox events path.');
-  }
-
   interface QueuedTeamInboxEvent {
     id: string;
     unitId: string;
@@ -3491,8 +3518,7 @@ ${pageSnippet}`,
 
   function readTeamInboxEvents(): QueuedTeamInboxEvent[] {
     try {
-      if (!fs.existsSync(TEAM_INBOX_EVENTS_PATH)) return [];
-      const parsed = JSON.parse(fs.readFileSync(TEAM_INBOX_EVENTS_PATH, 'utf8'));
+      const parsed = getStored<unknown>('team_inbox_events');
       return Array.isArray(parsed) ? (parsed as QueuedTeamInboxEvent[]) : [];
     } catch {
       return [];
@@ -3500,10 +3526,7 @@ ${pageSnippet}`,
   }
 
   function writeTeamInboxEvents(events: QueuedTeamInboxEvent[]): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(TEAM_INBOX_EVENTS_PATH, JSON.stringify(events.slice(0, 150), null, 2), 'utf8');
+    setStored('team_inbox_events', events.slice(0, 150));
   }
 
   function isSafePublicWebhookUrl(rawUrl: string): boolean {

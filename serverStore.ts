@@ -6,7 +6,7 @@ import path from 'path';
  * team inbox queue).
  *
  * - Reads are synchronous and served from memory, so existing call sites keep working.
- * - With Firestore available (Cloud Run / any host with Google credentials) every
+ * - With Firestore available (Cloud Run, or any host where FIREBASE_SERVICE_ACCOUNT_JSON / Google credentials are set) every
  *   write is saved to the `serverStores` collection, so data survives restarts
  *   and redeploys and is the same no matter which device is asking.
  * - Without credentials (local dev) it falls back to JSON files under ./data.
@@ -40,6 +40,35 @@ function filePath(key: string): string {
   return path.resolve(dataDir, `${safe}.json`);
 }
 
+/** Parse FIREBASE_SERVICE_ACCOUNT_JSON (raw JSON or base64 of it). Never logs the key. */
+export function parseServiceAccountEnv(raw: string | undefined): Record<string, unknown> | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+  const candidates = [text];
+  try {
+    candidates.push(Buffer.from(text, 'base64').toString('utf8'));
+  } catch {
+    // not base64, ignore
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && parsed.private_key && parsed.client_email) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // try next form
+    }
+  }
+  console.warn('[serverStore] FIREBASE_SERVICE_ACCOUNT_JSON is set but is not a valid service-account key.');
+  return null;
+}
+
+function readServiceAccountCredential(cert: (key: any) => unknown) {
+  const key = parseServiceAccountEnv(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  return key ? (cert(key) as any) : null;
+}
+
 export function storeBackend(): 'firestore' | 'file' {
   return firestore ? 'firestore' : 'file';
 }
@@ -56,7 +85,8 @@ export async function initServerStore(options: {
   // K_SERVICE; elsewhere set GOOGLE_APPLICATION_CREDENTIALS or SERVER_STORE=firestore).
   // The Google client throws an uncatchable error when no credentials are found.
   const hasCredentials = Boolean(
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
       process.env.K_SERVICE ||
       process.env.FIRESTORE_EMULATOR_HOST ||
       process.env.SERVER_STORE === 'firestore'
@@ -65,9 +95,18 @@ export async function initServerStore(options: {
     process.env.SERVER_STORE !== 'file' && Boolean(options.projectId) && hasCredentials;
   if (wantFirestore) {
     try {
-      const { initializeApp, getApps } = await import('firebase-admin/app');
+      const { initializeApp, getApps, cert } = await import('firebase-admin/app');
       const { getFirestore } = await import('firebase-admin/firestore');
-      const app = getApps()[0] ?? initializeApp({ projectId: options.projectId });
+      // Hosts without Google credentials built in (Render, Railway, ...) pass the
+      // service-account key as one environment variable, plain JSON or base64.
+      const credential = readServiceAccountCredential(cert);
+      const app =
+        getApps()[0] ??
+        initializeApp(
+          credential
+            ? { credential, projectId: options.projectId }
+            : { projectId: options.projectId }
+        );
       const db = options.databaseId ? getFirestore(app, options.databaseId) : getFirestore(app);
       // Probe once so a missing credential fails now and we fall back cleanly.
       await Promise.race([

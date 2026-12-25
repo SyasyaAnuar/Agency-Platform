@@ -695,6 +695,10 @@ async function startServer() {
     });
   }
   const app = express();
+  // Health check for the host (Render pings this) - no data, no auth.
+  app.get('/healthz', (_req, res) => {
+    res.json({ ok: true });
+  });
   app.use(
     express.json({
       limit: '2mb',

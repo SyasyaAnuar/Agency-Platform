@@ -1131,6 +1131,8 @@ export interface OnlineRemixDraft {
   replyPaymentScript: string;
   objectionFaq: string;
   paymentConfirmAndHqOrder: string;
+  platformVariants?: string;
+  commentReplies?: string;
   createdAt: string;
 }
 

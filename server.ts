@@ -695,6 +695,10 @@ async function startServer() {
     });
   }
   const app = express();
+  // Health check for the host (Render pings this) - no data, no auth.
+  app.get('/healthz', (_req, res) => {
+    res.json({ ok: true });
+  });
   app.use(
     express.json({
       limit: '2mb',
@@ -3264,7 +3268,9 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
 4. voiceoverScript: Natural spoken voiceover script timed to ~20 seconds, easy to read straight into a phone mic or TTS.
 5. replyPaymentScript: Ready-to-send PM / WhatsApp reply to close interested customers, clearly embedding the exact Payment / Bank / DuitNow details (or Affiliate Checkout link in affiliate mode) and asking for their Name, Phone, Address, and Payment Slip.
 6. objectionFaq: 3 crisp ready-to-copy replies for common objections (price, SM vs SS postage/delivery time, authenticity/halal/quality).
-7. paymentConfirmAndHqOrder: Two short templates separated clearly — (A) polite receipt confirmation to send to the customer after verifying payment, and (B) formatted HQ dropship order block to copy/paste directly into the HQ website/order form.`,
+7. paymentConfirmAndHqOrder: Two short templates separated clearly — (A) polite receipt confirmation to send to the customer after verifying payment, and (B) formatted HQ dropship order block to copy/paste directly into the HQ website/order form.
+8. platformVariants: Ready-to-paste versions for each place the owner sells, each under its own plain heading — TikTok Shop (short hook + CTA), Instagram (caption + hashtags), Facebook Marketplace (clear title + description, use [HARGA] and [LOKASI] placeholders if unknown), Shopee (title under 120 characters + description), WhatsApp Status (2-3 lines). Never invent prices, discounts, stock numbers or claims that are not in the material above.
+9. commentReplies: 6 short ready-to-copy replies for typical comments or DMs (e.g. "harga?", "ada stok?", "boleh COD?", "PM", "berapa lama sampai?", "halal ke?"). The owner is shy and replies in a friendly but brief tone; use placeholders like [HARGA] when a fact is unknown instead of guessing.`,
       });
 
       const ai = getAiClient();
@@ -3286,6 +3292,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
               replyPaymentScript: { type: 'string' },
               objectionFaq: { type: 'string' },
               paymentConfirmAndHqOrder: { type: 'string' },
+              platformVariants: { type: 'string' },
+              commentReplies: { type: 'string' },
             },
             required: [
               'captionPost',
@@ -3295,6 +3303,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
               'replyPaymentScript',
               'objectionFaq',
               'paymentConfirmAndHqOrder',
+              'platformVariants',
+              'commentReplies',
             ],
           },
         },
@@ -3309,6 +3319,8 @@ Generate a complete, ready-to-post pack so the owner does zero rewriting:
         replyPaymentScript: String(parsed.replyPaymentScript || '').trim(),
         objectionFaq: String(parsed.objectionFaq || '').trim(),
         paymentConfirmAndHqOrder: String(parsed.paymentConfirmAndHqOrder || '').trim(),
+        platformVariants: String(parsed.platformVariants || '').trim(),
+        commentReplies: String(parsed.commentReplies || '').trim(),
       });
     } catch (err) {
       const info = formatGeminiError(err);
